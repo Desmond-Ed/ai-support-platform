@@ -133,4 +133,18 @@ export const ConversationRepository = {
       },
     });
   },
+
+  async upsertFeedback(
+    conversationId: string,
+    customerId: string,
+    rating: number,
+    comment: string | null,
+    db: Db = prisma,
+  ) {
+    return db.conversationFeedback.upsert({
+      where: { conversationId },
+      create: { conversationId, customerId, rating, comment },
+      update: { rating, comment },
+    });
+  },
 };

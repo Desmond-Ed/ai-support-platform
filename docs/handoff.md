@@ -2,8 +2,8 @@
 
 ## Current state
 
-The active project is `C:\Users\USER\Documents\ai-support-platform`, branch
-`phase14-deployment`. The customer-to-agent workflow plus operational analytics,
+The active project is the repository root (branch `main`). The
+customer-to-agent workflow plus operational analytics,
 audit visibility, and knowledge moderation are implemented and verified locally
 and in hosted CI, including database-backed integration tests and browser E2E
 coverage. Deployment preparation now targets Vercel + Render + Neon + Aiven
@@ -22,7 +22,7 @@ Do not use the development database for E2E runs, and do not reset its volumes.
 ## Validate code
 
 ```powershell
-cd C:\Users\USER\Documents\ai-support-platform\backend
+cd backend
 npm test
 npm run test:integration   # requires isolated PostgreSQL on localhost:5433
 npm run build
@@ -40,7 +40,7 @@ cd ..\ai-service
 ## Run the isolated E2E stack
 
 ```powershell
-cd C:\Users\USER\Documents\ai-support-platform
+# From the repository root
 docker compose -f docker-compose.e2e.yml up -d --build --wait
 docker compose -f docker-compose.e2e.yml exec -T backend npx prisma migrate deploy
 docker compose -f docker-compose.e2e.yml exec -T backend npm run db:seed:e2e

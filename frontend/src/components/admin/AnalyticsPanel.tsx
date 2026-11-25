@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type AnalyticsTimeseries } from '../../services/api';
+import { AnalyticsCharts } from './AnalyticsCharts';
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
 
@@ -121,12 +122,15 @@ export function AnalyticsPanel({ token }: { token: string }) {
 
       {data && (
         <>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Metric label="Conversations" value={data.summary.conversationsCreated} />
             <Metric label="Tickets created" value={data.summary.ticketsCreated} />
             <Metric label="Tickets resolved" value={data.summary.ticketsResolved} />
+            <Metric label="AI resolutions" value={data.summary.aiResolutions} />
+            <Metric label="AI resolution rate" value={`${data.summary.aiResolutionRate.toFixed(1)}%`} />
             <Metric label="Avg resolution" value={formatDuration(data.summary.averageResolutionSeconds)} />
           </div>
+          <AnalyticsCharts data={data} />
           <div className="mt-5 overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="text-xs uppercase tracking-wide text-slate-500">

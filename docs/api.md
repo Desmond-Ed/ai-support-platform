@@ -56,6 +56,7 @@ configured for embeddings; otherwise it returns `503` with a `checks` object.
 - `POST /api/conversations/:id/messages` — access JWT — Validates ownership, persists the customer message, calls the AI service, and persists the AI reply.
 - `POST /api/conversations/:id/handoff` — CUSTOMER access JWT — Escalates an owned conversation to a human agent and returns the conversation. Repeated requests are safe and do not create duplicate tickets; other roles and non-owners receive `404`.
 - `POST /api/conversations/:id/agent-messages` — AGENT or ADMIN JWT — Validates role + assignment, persists an agent message, and moves the conversation to `WITH_AGENT`.
+- `POST /api/conversations/:id/feedback` — CUSTOMER access JWT — Upserts a `1`–`5` rating and optional comment for an owned conversation. Only allowed when the conversation is `RESOLVED` or `CLOSED`; one feedback row per conversation.
 
 Message creation calls the Python service at `POST /api/chat`. Node persists
 the customer message first, then persists the returned AI message with
@@ -63,8 +64,9 @@ confidence, groundedness, and escalation metadata. If the AI service is
 unavailable, the endpoint returns a degraded synchronous result instead of a raw
 500: Node persists a system message, sets the conversation to `ESCALATED`,
 creates a ticket once, and sends the customer an `AI_HANDOFF` notification.
-Validation uses `registerSchema`, `loginSchema`, `createMessageSchema`, and
-`createAgentMessageSchema`. Errors use the shared `{ error: { message, details? } }`
+Validation uses `registerSchema`, `loginSchema`, `createMessageSchema`,
+`createAgentMessageSchema`, and `createFeedbackSchema`. Errors use the shared
+`{ error: { message, details? } }`
 shape.
 
 #### Agent reply semantics
@@ -120,7 +122,7 @@ require `AGENT` or `ADMIN`. Client-supplied roles are ignored.
 | POST | `/api/admin/knowledge/:id/retry` | ADMIN | Retries failed ingestion, claims the job, and returns `202` with a unique retry job ID. |
 | GET | `/api/admin/audit-logs` | ADMIN | Paginated audit history. Filters: `action`, `actorId`, `entityType`, `entityId`, `from`, `to`, `page`, `pageSize`. |
 | GET | `/api/analytics/overview` | AGENT or ADMIN | Returns ticket, conversation, AI-resolution, notification, and knowledge counts. |
-| GET | `/api/analytics/timeseries` | AGENT or ADMIN | Returns inclusive UTC daily series and a summary for `from`/`to` (`YYYY-MM-DD`, maximum 90 days). |
+| GET | `/api/analytics/timeseries` | AGENT or ADMIN | Returns inclusive UTC daily series, weekly buckets, summary totals, AI-resolution counts/rate, popular topic keywords, and satisfaction distribution for `from`/`to` (`YYYY-MM-DD`, maximum 90 days). |
 
 #### Knowledge moderation contract
 

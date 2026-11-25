@@ -268,4 +268,28 @@ export const ConversationService = {
 
     return { message };
   },
+
+  async submitFeedback(
+    conversationId: string,
+    customerId: string,
+    payload: { rating: number; comment?: string },
+  ) {
+    const conversation = await ConversationRepository.findByIdForCustomer(
+      conversationId,
+      customerId,
+    );
+    if (!conversation) {
+      throw new AppError('Conversation not found', 404);
+    }
+    if (conversation.status !== 'RESOLVED' && conversation.status !== 'CLOSED') {
+      throw new AppError('Feedback is only available for resolved conversations', 409);
+    }
+
+    return ConversationRepository.upsertFeedback(
+      conversationId,
+      customerId,
+      payload.rating,
+      payload.comment?.trim() || null,
+    );
+  },
 };

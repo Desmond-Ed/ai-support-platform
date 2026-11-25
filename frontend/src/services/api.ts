@@ -28,17 +28,42 @@ export type AnalyticsDay = {
   ticketsCreated: number;
   ticketsResolved: number;
   averageResolutionSeconds: number | null;
+  aiResolutions: number;
+  aiResolutionRate: number;
+};
+
+export type AnalyticsWeek = {
+  weekStart: string;
+  conversationsCreated: number;
+  ticketsCreated: number;
+  ticketsResolved: number;
+  averageResolutionSeconds: number | null;
+  aiResolutions: number;
+  aiResolutionRate: number;
+};
+
+export type AnalyticsTopic = { topic: string; count: number };
+
+export type AnalyticsSatisfaction = {
+  averageRating: number | null;
+  totalFeedback: number;
+  distribution: Array<{ rating: number; count: number }>;
 };
 
 export type AnalyticsTimeseries = {
   range: { from: string; to: string; days: number };
   series: AnalyticsDay[];
+  weekly: AnalyticsWeek[];
   summary: {
     conversationsCreated: number;
     ticketsCreated: number;
     ticketsResolved: number;
     averageResolutionSeconds: number | null;
+    aiResolutions: number;
+    aiResolutionRate: number;
   };
+  topics: AnalyticsTopic[];
+  satisfaction: AnalyticsSatisfaction;
 };
 
 export type KnowledgeModerationStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'ARCHIVED';
@@ -177,6 +202,16 @@ export const api = {
   analytics: (token: string) => request<{ overview: AnalyticsOverview }>(token, '/analytics/overview'),
   analyticsTimeseries: (token: string, params: { from?: string; to?: string } = {}) =>
     request<AnalyticsTimeseries>(token, `/analytics/timeseries${queryString(params)}`),
+  submitFeedback: (
+    token: string,
+    conversationId: string,
+    payload: { rating: number; comment?: string },
+  ) =>
+    request<{ feedback: { id: string; rating: number; comment: string | null } }>(
+      token,
+      `/conversations/${conversationId}/feedback`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   adminKnowledge: (
     token: string,
     params: {

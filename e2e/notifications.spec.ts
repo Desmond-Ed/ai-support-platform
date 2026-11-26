@@ -108,7 +108,7 @@ test.describe('Analytics overview', () => {
     await loginSeeded(page, 'AGENT');
     await expect(page.getByText('Conversations', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Resolved by AI', { exact: true })).toBeVisible();
-    await expect(page.getByText('AI resolutions', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('analytics-panel').getByText('AI resolutions', { exact: true })).toBeVisible();
     await expect(page.getByText('Unread notifications', { exact: true })).toBeVisible();
   });
 

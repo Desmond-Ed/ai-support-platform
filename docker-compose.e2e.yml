@@ -113,6 +113,7 @@ services:
       LLM_PROVIDER: deepseek
       DEEPSEEK_API_KEY: e2e-stub-key
       DEEPSEEK_BASE_URL: http://llm-stub:8080
+      EMBEDDINGS_PROVIDER: openai
       OPENAI_API_KEY: e2e-stub-key
       OPENAI_BASE_URL: http://llm-stub:8080/v1
     ports:

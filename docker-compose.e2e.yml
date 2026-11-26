@@ -65,6 +65,7 @@ services:
     environment:
       NODE_ENV: test
       PORT: 4000
+      KNOWLEDGE_INGESTION_ATTEMPTS: 1
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ai_support_platform_e2e
       REDIS_URL: redis://redis:6379
       AI_SERVICE_URL: http://ai-service:8000
@@ -110,9 +111,7 @@ services:
       REDIS_URL: redis://redis:6379
       BACKEND_URL: http://backend:4000
       CORS_ORIGINS: '["http://localhost:5174"]'
-      LLM_PROVIDER: deepseek
-      DEEPSEEK_API_KEY: e2e-stub-key
-      DEEPSEEK_BASE_URL: http://llm-stub:8080
+      LLM_PROVIDER: openai
       EMBEDDINGS_PROVIDER: openai
       OPENAI_API_KEY: e2e-stub-key
       OPENAI_BASE_URL: http://llm-stub:8080/v1

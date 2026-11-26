@@ -5,7 +5,7 @@ import { logger } from '../utils/logger.js';
 import { redisConnection } from './redisConnection.js';
 
 export const knowledgeIngestionJobOptions = {
-  attempts: 4,
+  attempts: env.KNOWLEDGE_INGESTION_ATTEMPTS,
   backoff: { type: 'exponential' as const, delay: 30_000 },
 };
 

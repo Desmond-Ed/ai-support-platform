@@ -82,6 +82,17 @@ describe('Socket.IO authentication', () => {
     ).resolves.toBe(true);
   });
 
+  it('denies a customer joining another customer conversation room', async () => {
+    findFirst.mockResolvedValue(null);
+
+    await expect(
+      canSubscribeToResource(
+        { sub: 'customer-1', role: 'CUSTOMER' },
+        { resource: 'conversation', resourceId: 'conversation-other' },
+      ),
+    ).resolves.toBe(false);
+  });
+
   it('allows admins to subscribe to any conversation', async () => {
     findFirst.mockResolvedValue({ id: 'conversation-1' });
 

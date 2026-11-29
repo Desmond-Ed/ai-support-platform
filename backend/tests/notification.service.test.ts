@@ -44,6 +44,29 @@ describe('NotificationService', () => {
     expect(result).toBe(stored);
   });
 
+  it('preserves a database notification when socket delivery throws', async () => {
+    const stored = {
+      id: 'notification-2',
+      userId: 'user-1',
+      type: 'TICKET_RESOLVED',
+      payload: { type: 'TICKET_RESOLVED', message: 'Resolved', resourceId: 'ticket-1' },
+      read: false,
+    };
+    repository.create.mockResolvedValue(stored);
+    NotificationService.setEmitter(() => {
+      throw new Error('socket unavailable');
+    });
+
+    await expect(
+      NotificationService.create('user-1', 'TICKET_RESOLVED', stored.payload),
+    ).resolves.toBe(stored);
+    expect(repository.create).toHaveBeenCalledWith(
+      'user-1',
+      'TICKET_RESOLVED',
+      stored.payload,
+    );
+  });
+
   it('lists unread notifications and marks read state for only that user', async () => {
     repository.findForUser.mockResolvedValue([{ id: 'notification-1', read: false }]);
     repository.markRead.mockResolvedValue({ id: 'notification-1', read: true });

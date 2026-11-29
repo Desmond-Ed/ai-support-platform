@@ -47,10 +47,10 @@ Deployment guide: [`docs/deployment.md`](docs/deployment.md).
 - Node.js 22+
 - Python 3.12+
 - Docker + Docker Compose
-- An LLM provider API key. Chat can use OpenAI, DeepSeek, or an
-  OpenAI-compatible endpoint such as NVIDIA Build. Embeddings default to
-  Gemini `gemini-embedding-001`; OpenAI `text-embedding-3-small` remains
-  supported. Both produce 1536-dimensional vectors.
+- A `GEMINI_API_KEY` for knowledge-base embeddings. The default provider is
+  Google Gemini `gemini-embedding-001`. Chat can use DeepSeek or an
+  OpenAI-compatible endpoint such as NVIDIA Build, while OpenAI
+  `text-embedding-3-small` and chat remain optional provider choices.
 
 ### 1. Clone and configure environment
 

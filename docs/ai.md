@@ -58,6 +58,22 @@ a possible follow-up.
   provider is still unavailable, `/api/chat` returns a clean `503` with a
   retry-later message instead of a raw provider error; ingestion leaves the
   document eligible for the BullMQ retry.
+
+## AI handoff real-time delivery
+
+When the AI marks a conversation for escalation, or when the AI service is
+unavailable and Node creates a degraded escalation, Node's conversation
+service persists a ticket and `TICKET_CREATED`/`AI_HANDOFF` notifications.
+The notification service writes the database row first, then emits the existing
+`notification` Socket.IO event. The socket layer also emits `ticket_updated`
+for the new ticket. Node never waits for socket delivery to complete an
+application write.
+
+If Redis/Valkey or Socket.IO is unavailable, Node keeps the notification rows
+and ticket state in PostgreSQL. Clients receive missed notifications through
+`GET /api/notifications` after reconnecting. Socket.IO redis-adapter failure
+does not roll back database writes or AI escalation; real-time delivery is
+restored when the socket/Redis connection recovers.
 - `/api/ready` verifies the database, pgvector extension, LLM configuration, and
   embeddings configuration without making provider calls. `/api/health` remains
   dependency-free.
@@ -184,7 +200,7 @@ a possible follow-up.
   on completion via the existing Socket.IO `notification` event rather
   than a new mechanism (per the spec's instruction not to invent new
   event systems).
-- **Phase 10 (conversation topics)**: Node queues a BullMQ `conversation-topic-classification` job with deterministic ID `classify:<conversationId>` after the first customer message. The AI service receives customer messages and returns a closed taxonomy plus confidence. Node validates the enum and uses `updateMany` with `topic = null` so classification is write-once and Python never writes application state. Invalid or unavailable AI responses retry with backoff and then leave the topic null, which the analytics chart shows as `UNCLASSIFIED`. This is queued rather than synchronous because classification is not in the customer's critical chat path. Classification workers and Python replicas scale independently from the web tier.
+- **Phase 10 (conversation topics)**: Node queues a BullMQ `conversation-topic-classification` job with deterministic ID `classify:<conversationId>` after the first customer message. The AI service receives customer messages and returns a closed taxonomy plus confidence. Node validates the enum and uses `updateMany` with `topic = null` so classification is write-once and Python never writes application state. Invalid or unavailable AI responses retry with backoff and then leave the topic null, which the analytics chart shows as `OTHER`. This is queued rather than synchronous because classification is not in the customer's critical chat path. Classification workers and Python replicas scale independently from the web tier.
 
 - **Phase 15 (cost monitoring)**: token usage/cost needs to be attributed
   per-conversation. Decision pending: does the AI service report cost

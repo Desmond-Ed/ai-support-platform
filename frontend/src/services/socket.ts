@@ -3,7 +3,7 @@ import { io, type Socket } from 'socket.io-client';
 export type RealtimeEvents = {
   ticket_updated: (event: { ticketId: string; status: string }) => void;
   agent_assigned: (event: { ticketId: string; agentId: string }) => void;
-  notification: (event: { type: string; message: string; resourceId?: string }) => void;
+  notification: (event: { type: string; message: string; resourceId?: string; status?: string }) => void;
   conversation_message: (event: {
     messageId: string;
     conversationId: string;
@@ -16,10 +16,10 @@ export type RealtimeEvents = {
 
 export type ClientEvents = {
   subscribe: (
-    subscription: { resource: 'conversation' | 'ticket'; resourceId: string },
+    subscription: { resource: 'conversation'; resourceId: string },
     acknowledge?: (response: { ok: boolean }) => void,
   ) => void;
-  unsubscribe: (subscription: { resource: 'conversation' | 'ticket'; resourceId: string }) => void;
+  unsubscribe: (subscription: { resource: 'conversation'; resourceId: string }) => void;
 };
 
 export function createSocket(accessToken: string): Socket<RealtimeEvents, ClientEvents> {

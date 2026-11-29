@@ -28,8 +28,10 @@ existing customer, agent, notification, and admin workflows.
 
 The AI service (not proxied through the backend) also exposes `/api/health` as
 a dependency-free liveness probe and `/api/ready` as a readiness probe. Readiness
-returns `200` only when the database is reachable and `OPENAI_API_KEY` is
-configured for embeddings; otherwise it returns `503` with a `checks` object.
+returns `200` only when the database is reachable and the selected provider is
+configured. The default Gemini embeddings provider requires `GEMINI_API_KEY`;
+OpenAI embeddings require `OPENAI_API_KEY`. Otherwise `/api/ready` returns `503`
+with a `checks` object.
 
 ### Authentication
 
@@ -124,7 +126,7 @@ ignored.
 | GET | `/api/analytics/timeseries?from=YYYY-MM-DD&to=YYYY-MM-DD` | ADMIN | Inclusive UTC-day data. Response includes zero-filled daily/weekly series, ticket status counts, topic distribution, and satisfaction distribution. |
 | GET | `/api/analytics/agent-queue` | AGENT or ADMIN | Agent-scoped counts for currently assigned open and in-progress tickets only. |
 
-Analytics range days are inclusive UTC calendar days. Weeks begin on ISO Monday in UTC. AI resolution rate is `resolvedByAI / conversationsCreated * 100`; an empty denominator returns `0`. Popular topics read only the closed `Conversation.topic` taxonomy; null is returned as `UNCLASSIFIED`.
+Analytics range days are inclusive UTC calendar days. Weeks begin on ISO Monday in UTC. AI resolution rate is `resolvedByAI / conversationsCreated * 100`; an empty denominator returns `0`. Popular topics read only the closed `Conversation.topic` taxonomy; null or unknown values fall back to `OTHER`.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |

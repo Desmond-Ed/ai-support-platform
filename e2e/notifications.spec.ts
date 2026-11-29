@@ -31,6 +31,68 @@ test.describe('Notification panels', () => {
 });
 
 test.describe('Realtime notifications', () => {
+  test('customer and agent see assignment live, and reconnect restores missed notification', async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    const admin = await apiLogin(request, SEEDED_USERS.ADMIN);
+    const agent = await apiCreateAgent(request, admin, 'phase11-live-agent');
+    const customer = await apiRegisterCustomer(request, 'phase11-live-customer');
+    const conversation = await apiCreateConversation(request, customer.session.accessToken);
+    const ticket = await apiCreateTicket(
+      request,
+      customer.session.accessToken,
+      conversation.id,
+      `E2E live assignment ${Date.now()}`,
+    );
+
+    const customerContext = await browser.newContext();
+    const agentContext = await browser.newContext();
+    const customerPage = await customerContext.newPage();
+    const agentPage = await agentContext.newPage();
+
+    await login(customerPage, customer.credentials, 'CUSTOMER');
+    await login(agentPage, agent.credentials, 'AGENT');
+    await waitForSocketConnected(customerPage);
+    await waitForSocketConnected(agentPage);
+
+    await apiAssignTicket(request, agent.session.accessToken, ticket.id, agent.id);
+
+    await expect(
+      notificationForResource(customerPage, ticket.id).filter({
+        hasText: 'An agent was assigned to your ticket',
+      }),
+    ).toBeVisible();
+    await expect(notificationForResource(agentPage, ticket.id)).toContainText(
+      'A ticket was assigned to you',
+    );
+
+    await customerContext.close();
+
+    const missedTicket = await apiCreateTicket(
+      request,
+      customer.session.accessToken,
+      conversation.id,
+      `E2E reconnect ${Date.now()}`,
+    );
+    await apiAssignTicket(request, agent.session.accessToken, missedTicket.id, agent.id);
+
+    const reconnectContext = await browser.newContext();
+    const reconnectPage = await reconnectContext.newPage();
+    await login(reconnectPage, customer.credentials, 'CUSTOMER');
+    await waitForSocketConnected(reconnectPage);
+
+    await expect(
+      notificationForResource(reconnectPage, missedTicket.id).filter({
+        hasText: 'An agent was assigned to your ticket',
+      }),
+    ).toBeVisible();
+
+    await reconnectContext.close();
+    await agentContext.close();
+  });
+
   test('customer receives a ticket notification and mark-all-read persists for that customer only', async ({
     page,
     request,

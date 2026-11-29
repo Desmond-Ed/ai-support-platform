@@ -122,12 +122,23 @@ the service appear dead.
 Socket.IO authenticates access JWTs during connection, places clients in private
 user rooms, and provides server-side emitters for `ticket_updated`,
 `agent_assigned`, and `notification`. Resource-specific room authorization is
-enforced against conversation ownership and ticket customer or active assignment
-before room joins (admins may subscribe to any conversation or ticket); the
+enforced against conversation ownership and agent assignment
+before room joins (admins may subscribe to any conversation); the
 frontend exposes a reusable client and event hook. Express and Socket.IO read
 the same comma-separated `CORS_ORIGIN` value; the AI service reads a JSON-list
 `CORS_ORIGINS` value. Deployed Vercel origins are supplied through environment
 variables with no per-deploy code changes.
+
+Phase 11 real-time delivery uses `user:{id}` and authorized
+`conversation:{id}` rooms. Handshake tokens are verified access JWTs; room
+subscription is authorized from authenticated server-side identity and database
+ownership/assignment state, never from a client role. Node persists
+notifications in PostgreSQL before socket delivery, and
+`GET /api/notifications` plus the read/read-all endpoints restore state after
+disconnect. When multiple backend instances are deployed, Socket.IO uses the
+Redis/Valkey adapter (`@socket.io/redis-adapter`) over `REDIS_URL`; Redis
+adapter failure is a degraded real-time condition, not an application-state
+failure.
 
 Operational state is Node-owned. Moderation transitions use
 `moderationVersion` for optimistic concurrency and audit in the same

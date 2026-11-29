@@ -8,6 +8,8 @@ import { initSocketServer } from './sockets/index.js';
 import { emitConversationMessage, emitNotification, emitTicketUpdated } from './sockets/index.js';
 import { NotificationService } from './services/notification.service.js';
 import { ConversationService } from './services/conversation.service.js';
+import { TicketService } from './services/ticket.service.js';
+import { emitAgentAssigned } from './sockets/index.js';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -18,6 +20,25 @@ const io = initSocketServer(httpServer);
 NotificationService.setEmitter((userId, payload) => {
   emitNotification(io, [userId], payload);
 
+  if (payload.type === 'TICKET_CREATED' && payload.resourceId) {
+    emitTicketUpdated(io, [userId], {
+      ticketId: payload.resourceId,
+      status: 'OPEN',
+    });
+  }
+
+  if (
+    payload.type === 'TICKET_STATUS_CHANGED' &&
+    payload.resourceId &&
+    payload.status &&
+    payload.status !== 'RESOLVED'
+  ) {
+    emitTicketUpdated(io, [userId], {
+      ticketId: payload.resourceId,
+      status: payload.status,
+    });
+  }
+
   if (payload.type === 'TICKET_RESOLVED' && payload.resourceId) {
     emitTicketUpdated(io, [userId], {
       ticketId: payload.resourceId,
@@ -25,6 +46,9 @@ NotificationService.setEmitter((userId, payload) => {
     });
   }
 });
+TicketService.setAgentAssignedEmitter(
+  (userIds, payload) => emitAgentAssigned(io, userIds, payload),
+);
 ConversationService.setEmitter((conversationId, payload) => {
   emitConversationMessage(io, conversationId, payload);
 });

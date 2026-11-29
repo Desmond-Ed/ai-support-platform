@@ -5,6 +5,7 @@ import { AppError } from '../utils/AppError.js';
 import { generateReply } from './ai.service.js';
 import { NotificationService } from './notification.service.js';
 import type { RealtimeEvents } from '../sockets/index.js';
+import { enqueueConversationClassification } from '../queues/topicQueue.js';
 
 type ConversationMessagePayload = RealtimeEvents['conversation_message'];
 type ConversationMessageEmitter = (conversationId: string, payload: ConversationMessagePayload) => void;
@@ -158,6 +159,10 @@ export const ConversationService = {
       customerId,
       content,
     );
+    void enqueueConversationClassification(conversationId).catch((error) => {
+      console.error('Topic classification enqueue failed', error);
+    });
+
     emitConversationMessage?.(conversationId, {
       messageId: customerMessage.id,
       conversationId,
@@ -267,5 +272,36 @@ export const ConversationService = {
     });
 
     return { message };
+  },
+
+  async markResolvedForCustomer(
+    conversationId: string,
+    customerId: string,
+  ): Promise<Conversation> {
+    return ConversationRepository.markResolved(conversationId, customerId);
+  },
+
+  async submitFeedback(
+    conversationId: string,
+    customerId: string,
+    payload: { rating: number; comment?: string },
+  ) {
+    const conversation = await ConversationRepository.findByIdForCustomer(
+      conversationId,
+      customerId,
+    );
+    if (!conversation) {
+      throw new AppError('Conversation not found', 404);
+    }
+    if (conversation.status !== 'RESOLVED' && conversation.status !== 'CLOSED') {
+      throw new AppError('Feedback is only available for resolved conversations', 409);
+    }
+
+    return ConversationRepository.upsertFeedback(
+      conversationId,
+      customerId,
+      payload.rating,
+      payload.comment?.trim() || null,
+    );
   },
 };

@@ -13,6 +13,8 @@ export type Notification = {
   createdAt: string;
 };
 
+export type AgentQueueAnalytics = { open: number; inProgress: number };
+
 export type AnalyticsOverview = {
   conversations: number;
   resolvedByAI: number;
@@ -28,17 +30,43 @@ export type AnalyticsDay = {
   ticketsCreated: number;
   ticketsResolved: number;
   averageResolutionSeconds: number | null;
+  aiResolutions: number;
+  aiResolutionRate: number;
+};
+
+export type AnalyticsWeek = {
+  weekStart: string;
+  conversationsCreated: number;
+  ticketsCreated: number;
+  ticketsResolved: number;
+  averageResolutionSeconds: number | null;
+  aiResolutions: number;
+  aiResolutionRate: number;
+};
+
+export type AnalyticsTopic = { topic: string; count: number };
+
+export type AnalyticsSatisfaction = {
+  averageRating: number | null;
+  totalFeedback: number;
+  distribution: Array<{ rating: number; count: number }>;
 };
 
 export type AnalyticsTimeseries = {
   range: { from: string; to: string; days: number };
   series: AnalyticsDay[];
+  weekly: AnalyticsWeek[];
   summary: {
     conversationsCreated: number;
     ticketsCreated: number;
     ticketsResolved: number;
     averageResolutionSeconds: number | null;
+    aiResolutions: number;
+    aiResolutionRate: number;
   };
+  topics: AnalyticsTopic[];
+  satisfaction: AnalyticsSatisfaction;
+  ticketsByStatus: Array<{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; _count: { _all: number } }>;
 };
 
 export type KnowledgeModerationStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'ARCHIVED';
@@ -94,6 +122,7 @@ export type Conversation = {
   id: string;
   status: 'AI_HANDLING' | 'ESCALATED' | 'WITH_AGENT' | 'RESOLVED' | 'CLOSED';
   updatedAt: string;
+  feedback?: { rating: number; comment: string | null } | null;
 };
 
 export type ConversationMessage = {
@@ -175,8 +204,25 @@ export const api = {
   markAllNotificationsRead: (token: string) =>
     request<{ count: number }>(token, '/notifications/read-all', { method: 'PATCH' }),
   analytics: (token: string) => request<{ overview: AnalyticsOverview }>(token, '/analytics/overview'),
+  agentQueueAnalytics: (token: string) => request<{ open: number; inProgress: number }>(token, '/analytics/agent-queue'),
   analyticsTimeseries: (token: string, params: { from?: string; to?: string } = {}) =>
     request<AnalyticsTimeseries>(token, `/analytics/timeseries${queryString(params)}`),
+  markResolved: (token: string, conversationId: string) =>
+    request<{ conversation: Conversation }>(
+      token,
+      `/conversations/${conversationId}/resolve`,
+      { method: 'POST', body: '{}' },
+    ),
+  submitFeedback: (
+    token: string,
+    conversationId: string,
+    payload: { rating: number; comment?: string },
+  ) =>
+    request<{ feedback: { id: string; rating: number; comment: string | null } }>(
+      token,
+      `/conversations/${conversationId}/feedback`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   adminKnowledge: (
     token: string,
     params: {

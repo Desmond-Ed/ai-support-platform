@@ -344,6 +344,13 @@ test.describe('Admin operations UI', () => {
     await loginSeeded(page, 'ADMIN');
 
     await expect(page.getByTestId('analytics-day')).toHaveCount(30);
+    await expect(page.getByTestId('chart-daily-conversations')).toBeVisible();
+    await expect(page.getByTestId('chart-weekly-conversations')).toBeVisible();
+    await expect(page.getByTestId('chart-ai-resolution-rate')).toBeVisible();
+    await expect(page.getByTestId('chart-ticket-volume')).toBeVisible();
+    await expect(page.getByTestId('chart-popular-topics')).toBeVisible();
+    await expect(page.getByTestId('chart-customer-satisfaction')).toBeVisible();
+    await expect(page.getByTestId('analytics-text-fallback')).toBeVisible();
     const today = new Date().toISOString().slice(0, 10);
     await page.getByLabel('Analytics from').fill(today);
     await page.getByLabel('Analytics to').fill(today);
@@ -412,7 +419,7 @@ test.describe('Admin operations UI', () => {
       const timeseries = await request.get(`${BACKEND_URL}/api/analytics/timeseries`, {
         headers: adminHeaders(session),
       });
-      expect(timeseries.status()).toBe(credentials === SEEDED_USERS.CUSTOMER ? 403 : 200);
+      expect(timeseries.status()).toBe(403);
     }
   });
 });

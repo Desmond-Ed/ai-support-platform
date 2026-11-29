@@ -21,6 +21,8 @@ const conversationRepository = vi.hoisted(() => ({
   createSystemMessage: vi.fn(),
   createAgentMessage: vi.fn(),
   updateStatus: vi.fn(),
+  markResolved: vi.fn(),
+  upsertFeedback: vi.fn(),
 }));
 
 const notificationService = vi.hoisted(() => ({
@@ -432,5 +434,69 @@ describe('ConversationService', () => {
       ConversationService.addAgentMessage('conversation-1', { content: 'Reply' }, 'agent-1', 'AGENT'),
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(conversationRepository.createAgentMessage).not.toHaveBeenCalled();
+  });
+
+  it('marks a customer conversation resolved through the repository transaction', async () => {
+    conversationRepository.markResolved.mockResolvedValue({
+      id: 'conversation-1',
+      status: 'RESOLVED',
+      resolvedByAI: true,
+    });
+
+    const result = await ConversationService.markResolvedForCustomer(
+      'conversation-1',
+      'customer-1',
+    );
+
+    expect(result).toMatchObject({ status: 'RESOLVED', resolvedByAI: true });
+    expect(conversationRepository.markResolved).toHaveBeenCalledWith(
+      'conversation-1',
+      'customer-1',
+    );
+  });
+
+  it('stores feedback for a resolved conversation', async () => {
+    conversationRepository.findByIdForCustomer.mockResolvedValue({
+      id: 'conversation-1',
+      customerId: 'customer-1',
+      status: 'RESOLVED',
+    });
+    conversationRepository.upsertFeedback.mockResolvedValue({ id: 'feedback-1', rating: 5 });
+
+    const result = await ConversationService.submitFeedback(
+      'conversation-1',
+      'customer-1',
+      { rating: 5, comment: 'Great support' },
+    );
+
+    expect(result).toEqual({ id: 'feedback-1', rating: 5 });
+    expect(conversationRepository.upsertFeedback).toHaveBeenCalledWith(
+      'conversation-1',
+      'customer-1',
+      5,
+      'Great support',
+    );
+  });
+
+  it('rejects feedback for a conversation that is not resolved', async () => {
+    conversationRepository.findByIdForCustomer.mockResolvedValue({
+      id: 'conversation-1',
+      customerId: 'customer-1',
+      status: 'WITH_AGENT',
+    });
+
+    await expect(
+      ConversationService.submitFeedback('conversation-1', 'customer-1', { rating: 5 }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(conversationRepository.upsertFeedback).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when a customer rates a conversation they do not own', async () => {
+    conversationRepository.findByIdForCustomer.mockResolvedValue(null);
+
+    await expect(
+      ConversationService.submitFeedback('conversation-1', 'customer-2', { rating: 5 }),
+    ).rejects.toMatchObject({ statusCode: 404, message: 'Conversation not found' });
+    expect(conversationRepository.upsertFeedback).not.toHaveBeenCalled();
   });
 });

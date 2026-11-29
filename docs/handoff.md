@@ -2,11 +2,12 @@
 
 ## Current state
 
-The active project is `C:\Users\USER\Documents\ai-support-platform`, branch
-`phase5-chat-ui`. The customer-to-agent workflow plus operational analytics,
+The active implementation branch is `analytics-six-charts`. The repository
+(customer-to-agent workflow plus operational analytics,
 audit visibility, and knowledge moderation are implemented and verified locally
 and in hosted CI, including database-backed integration tests and browser E2E
-coverage.
+coverage. Deployment preparation now targets Vercel + Render + Neon + Aiven
+Valkey; see `docs/deployment.md`.
 
 - Backend: Node.js/Express/TypeScript under `backend/`, API prefix `/api`.
 - Frontend: React/Vite under `frontend/`.
@@ -21,7 +22,7 @@ Do not use the development database for E2E runs, and do not reset its volumes.
 ## Validate code
 
 ```powershell
-cd C:\Users\USER\Documents\ai-support-platform\backend
+cd backend
 npm test
 npm run test:integration   # requires isolated PostgreSQL on localhost:5433
 npm run build
@@ -39,7 +40,7 @@ cd ..\ai-service
 ## Run the isolated E2E stack
 
 ```powershell
-cd C:\Users\USER\Documents\ai-support-platform
+# From the repository root
 docker compose -f docker-compose.e2e.yml up -d --build --wait
 docker compose -f docker-compose.e2e.yml exec -T backend npx prisma migrate deploy
 docker compose -f docker-compose.e2e.yml exec -T backend npm run db:seed:e2e
@@ -76,6 +77,41 @@ paid provider credentials are needed.
 
 ## Important implementation notes
 
+- Deployment target is Vercel (frontend), Render free Docker Web Services
+  (backend and AI service), Neon Postgres/pgvector, and a flat-rate Redis with
+  `noeviction` (Aiven Valkey preferred). Render free services cold-start, so
+  do not add keep-alive pings; the AI retry paths tolerate a cold start.
+- The AI service binds `${PORT:-8000}` in `Dockerfile.prod`; the backend reads
+  `PORT` from `backend/src/config/env.ts`. Render injects the port for both.
+- Use the Neon pooled URL (`-pooler`) for the running backend and AI service,
+  and the direct URL for `prisma migrate deploy`. `backend/prisma.config.ts`
+  prefers `DATABASE_URL_UNPOOLED` and falls back to `DATABASE_URL`.
+- `EMBEDDINGS_PROVIDER` selects `gemini` (default, `gemini-embedding-001`) or
+  `openai` (`text-embedding-3-small`); both are 1536-dimensional. Gemini uses
+  `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY`, output dimensionality 1536, and L2
+  normalization. `GEMINI_API_KEY` is required for the default; `OPENAI_API_KEY`
+  is only required when chat or embeddings use OpenAI. Never mix embedding
+  spaces in one database. Chat settings are `LLM_PROVIDER`, `DEEPSEEK_*`
+  (direct), and `LLM_BASE_URL`/`LLM_API_KEY`/`LLM_MODEL` (generic).
+- AI `/api/health` is dependency-free; `/api/ready` checks the database,
+  pgvector extension, LLM config, and embeddings config without provider calls
+  and returns `503` when any check fails.
+- Production seeding requires explicit `SEED_ADMIN_EMAIL` and
+  `SEED_ADMIN_PASSWORD`; it creates only that admin and never the known
+  development accounts.
+- `npm audit` findings were recorded, not auto-fixed. Backend production
+  dependencies: 12 advisories (1 critical, 9 high, 2 moderate), including
+  `proxy-addr` critical and high findings in `prisma`, `body-parser`,
+  `compression`, `engine.io`, `fast-uri`, `mysql2`, and `zod`. Full backend
+  tree including dev dependencies: 18 advisories (1 critical, 13 high, 4
+  moderate), adding `brace-expansion`, `js-yaml`, `source-map-js`, `vite`,
+  `vitest`, and `@vitest/mocker`. Frontend production dependencies are clean;
+  the full frontend tree has 5 high advisories (`brace-expansion`, `js-yaml`,
+  `source-map-js`, `vite`, `zod`). Re-check and upgrade deliberately with tests
+  before deployment.
+- BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s.
+  Python only marks `FAILED` on the final attempt; the worker reconciles a
+  still-`PENDING`/`PROCESSING` document if the final HTTP attempt is aborted.
 - Refresh tokens are stored as SHA-256 hashes; rotation uses a conditional
   revoke so concurrent requests cannot rotate one token twice.
 - Registration never accepts a role and creates CUSTOMER accounts.
@@ -113,13 +149,13 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend: 70 Vitest tests, TypeScript build, and ESLint pass.
+- Backend: 76 Vitest tests, TypeScript build, and ESLint pass.
 - Backend integration: 11 DB-backed tests pass against the isolated E2E
   PostgreSQL.
-- AI service: 15 pytest tests pass, 1 opt-in DB test is skipped in the default
+- AI service: 40 pytest tests collect; 39 pass and 1 opt-in DB test is skipped in the default
   run; the DB-backed retrieval test passed separately. Ruff passes.
 - Frontend: TypeScript/Vite build and ESLint pass.
-- E2E: the latest 37 Playwright tests pass with 4 workers after the audit fixes.
+- E2E: the latest 37 Playwright tests pass with 2 CI workers; repeat-each=2 produced 74/74 passes.
   Earlier repeatability evidence from before those fixes was 74/74 with
   `--repeat-each=2`; that run does not cover the subsequent fixes.
 - Migration: all migrations apply cleanly to a fresh database; the moderation
@@ -128,8 +164,15 @@ paid provider credentials are needed.
 - The two bounded follow-up tasks (initial enqueue-failure guard and ticket
   transaction integration tests) passed Astra audit. This is not full-phase
   independent audit approval.
-- Hosted GitHub Actions run `40542818019` passed all five jobs on PR #1:
-  frontend, backend, backend integration, AI service, and E2E. Deployment has
-  not completed.
+- Hosted GitHub Actions run `40545993649` passed all five jobs on PR #1:
+  frontend, backend, backend integration, AI service, and E2E. Post-merge
+  `main` run `40590896540` also passed all five jobs.
+- Deployment preparation is implemented and documented in
+  `docs/deployment.md`; both production Dockerfiles build locally and
+  `docker compose config` validates. Production seeding fails before creating
+  data when the admin env vars are absent. No hosted Render/Neon/Vercel
+  deployment has been executed yet. Aiven Valkey `noeviction` support and live
+  TLS handshakes remain unverified against the provider accounts.
 - Remaining hardening: hosted deployment secrets, external tracing, durable cost
-  aggregation, and optional abandoned-ingestion reconciliation.
+  aggregation, and a periodic sweep for jobs lost before the final failure
+  handler runs.

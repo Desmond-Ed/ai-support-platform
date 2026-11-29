@@ -64,9 +64,14 @@ export function CustomerChat({ token }: { token: string }) {
   const [isCreating, setIsCreating] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isHandingOff, setIsHandingOff] = useState(false);
+  const [isResolving, setIsResolving] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [error, setError] = useState('');
   const [degraded, setDegraded] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState(0);
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeId) ?? null;
   const showBanner = degraded || activeConversation?.status === 'ESCALATED' || activeConversation?.status === 'WITH_AGENT';
@@ -166,6 +171,9 @@ export function CustomerChat({ token }: { token: string }) {
     setMessages([]);
     setError('');
     setDegraded(false);
+    setFeedbackRating(conversations.find((item) => item.id === conversationId)?.feedback?.rating ?? 0);
+    setFeedbackComment(conversations.find((item) => item.id === conversationId)?.feedback?.comment ?? '');
+    setFeedbackSubmitted(false);
     setIsLoadingHistory(true);
     setActiveId(conversationId);
     setHistoryRefreshKey((current) => current + 1);
@@ -182,6 +190,9 @@ export function CustomerChat({ token }: { token: string }) {
       setError('');
       setActiveId(conversation.id);
       setDegraded(false);
+      setFeedbackRating(0);
+      setFeedbackComment('');
+      setFeedbackSubmitted(false);
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : 'Unable to create conversation.');
     } finally {
@@ -230,6 +241,41 @@ export function CustomerChat({ token }: { token: string }) {
     }
   }
 
+  async function markResolved() {
+    if (!activeConversation || isResolving) return;
+    setError('');
+    setIsResolving(true);
+    try {
+      const { conversation } = await api.markResolved(token, activeConversation.id);
+      setConversations((current) => current.map((item) => (
+        item.id === conversation.id ? conversation : item
+      )));
+    } catch (resolveError) {
+      setError(resolveError instanceof Error ? resolveError.message : 'Unable to resolve conversation.');
+    } finally {
+      setIsResolving(false);
+    }
+  }
+
+  async function submitFeedback(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeConversation || feedbackRating === 0 || isSubmittingFeedback) return;
+
+    setError('');
+    setIsSubmittingFeedback(true);
+    try {
+      await api.submitFeedback(token, activeConversation.id, {
+        rating: feedbackRating,
+        ...(feedbackComment.trim() ? { comment: feedbackComment.trim() } : {}),
+      });
+      setFeedbackSubmitted(true);
+    } catch (feedbackError) {
+      setError(feedbackError instanceof Error ? feedbackError.message : 'Unable to submit feedback.');
+    } finally {
+      setIsSubmittingFeedback(false);
+    }
+  }
+
   return (
     <section
       data-testid="customer-chat"
@@ -244,6 +290,15 @@ export function CustomerChat({ token }: { token: string }) {
           <h2 id="customer-chat-heading" className="mt-1 font-sans text-lg font-semibold">Your conversations</h2>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            data-testid="chat-mark-resolved"
+            type="button"
+            className="rounded-lg border border-resolved-ink px-3 py-2 font-sans text-sm font-semibold text-resolved-ink disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={!activeConversation || activeConversation.status === 'RESOLVED' || activeConversation.status === 'CLOSED' || isResolving}
+            onClick={markResolved}
+          >
+            {isResolving ? 'Resolving…' : 'This solved my problem'}
+          </button>
           <button
             data-testid="chat-handoff"
             type="button"
@@ -351,6 +406,53 @@ export function CustomerChat({ token }: { token: string }) {
                   {isSending ? 'Sending…' : 'Send'}
                 </button>
               </form>
+              {(activeConversation.status === 'RESOLVED' || activeConversation.status === 'CLOSED') && (
+                <form
+                  data-testid="chat-feedback"
+                  className="mt-3 rounded-lg border border-line bg-white/50 p-3"
+                  onSubmit={submitFeedback}
+                >
+                  {feedbackSubmitted ? (
+                    <p className="font-sans text-sm text-resolved-ink">Thanks for your feedback.</p>
+                  ) : (
+                    <>
+                      <p className="font-sans text-sm font-medium text-ink">How did we do?</p>
+                      <div className="mt-1 flex gap-1" role="group" aria-label="Conversation rating">
+                        {[1, 2, 3, 4, 5].map((rating) => (
+                          <button
+                            key={rating}
+                            type="button"
+                            data-testid={`chat-feedback-rating-${rating}`}
+                            aria-label={`${rating} out of 5`}
+                            aria-pressed={feedbackRating === rating}
+                            className={`rounded px-1.5 py-0.5 font-sans text-xl ${feedbackRating >= rating ? 'text-amber-ink' : 'text-muted-ink'}`}
+                            onClick={() => setFeedbackRating(rating)}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        data-testid="chat-feedback-comment"
+                        aria-label="Feedback comment"
+                        className="mt-2 min-h-10 w-full resize-y rounded-lg border border-line bg-ground px-3 py-2 font-sans text-sm text-ink outline-none focus:border-amber-ink"
+                        placeholder="Add a comment (optional)"
+                        value={feedbackComment}
+                        onChange={(event) => setFeedbackComment(event.target.value)}
+                        rows={2}
+                      />
+                      <button
+                        data-testid="chat-feedback-submit"
+                        className="mt-2 rounded-lg bg-ink px-3 py-1.5 font-sans text-sm font-semibold text-ground disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={feedbackRating === 0 || isSubmittingFeedback}
+                        type="submit"
+                      >
+                        {isSubmittingFeedback ? 'Submitting…' : 'Submit feedback'}
+                      </button>
+                    </>
+                  )}
+                </form>
+              )}
             </>
           ) : (
             <div className="grid flex-1 place-items-center rounded-lg border border-line px-5 text-center font-sans text-sm text-muted-ink">

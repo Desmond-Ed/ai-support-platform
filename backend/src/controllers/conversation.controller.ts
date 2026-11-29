@@ -3,6 +3,7 @@ import { AppError } from '../utils/AppError.js';
 import { ConversationService } from '../services/conversation.service.js';
 import type {
   CreateAgentMessageInput,
+  CreateFeedbackInput,
   CreateMessageInput,
 } from '../validators/conversation.validators.js';
 
@@ -86,5 +87,36 @@ export const ConversationController = {
     );
 
     res.status(201).json({ message: message.message });
+  },
+
+  async markResolved(req: Request, res: Response): Promise<void> {
+    if (!req.user) {
+      throw new AppError('Not authenticated', 401);
+    }
+    if (typeof req.params.id !== 'string') {
+      throw new AppError('Conversation not found', 404);
+    }
+
+    const conversation = await ConversationService.markResolvedForCustomer(
+      req.params.id,
+      req.user.id,
+    );
+    res.status(200).json({ conversation });
+  },
+
+  async submitFeedback(req: Request, res: Response): Promise<void> {
+    if (!req.user) {
+      throw new AppError('Not authenticated', 401);
+    }
+    if (typeof req.params.id !== 'string') {
+      throw new AppError('Conversation not found', 404);
+    }
+
+    const feedback = await ConversationService.submitFeedback(
+      req.params.id,
+      req.user.id,
+      req.body as CreateFeedbackInput,
+    );
+    res.status(200).json({ feedback });
   },
 };

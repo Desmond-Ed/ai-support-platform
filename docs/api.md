@@ -26,6 +26,11 @@ existing customer, agent, notification, and admin workflows.
 | ------ | ------------- | ---- | --------------------------------------------------------- |
 | GET    | `/api/health` | none | Liveness probe. Returns `{ status, service, timestamp }`. |
 
+The AI service (not proxied through the backend) also exposes `/api/health` as
+a dependency-free liveness probe and `/api/ready` as a readiness probe. Readiness
+returns `200` only when the database is reachable and `OPENAI_API_KEY` is
+configured for embeddings; otherwise it returns `503` with a `checks` object.
+
 ### Authentication
 
 | Method | Path                   | Auth                    | Description                                                                           |
@@ -51,6 +56,7 @@ existing customer, agent, notification, and admin workflows.
 - `POST /api/conversations/:id/messages` — access JWT — Validates ownership, persists the customer message, calls the AI service, and persists the AI reply.
 - `POST /api/conversations/:id/handoff` — CUSTOMER access JWT — Escalates an owned conversation to a human agent and returns the conversation. Repeated requests are safe and do not create duplicate tickets; other roles and non-owners receive `404`.
 - `POST /api/conversations/:id/agent-messages` — AGENT or ADMIN JWT — Validates role + assignment, persists an agent message, and moves the conversation to `WITH_AGENT`.
+- `POST /api/conversations/:id/feedback` — CUSTOMER access JWT — Upserts a `1`–`5` rating and optional comment for an owned conversation. Only allowed when the conversation is `RESOLVED` or `CLOSED`; one feedback row per conversation.
 
 Message creation calls the Python service at `POST /api/chat`. Node persists
 the customer message first, then persists the returned AI message with
@@ -58,8 +64,9 @@ confidence, groundedness, and escalation metadata. If the AI service is
 unavailable, the endpoint returns a degraded synchronous result instead of a raw
 500: Node persists a system message, sets the conversation to `ESCALATED`,
 creates a ticket once, and sends the customer an `AI_HANDOFF` notification.
-Validation uses `registerSchema`, `loginSchema`, `createMessageSchema`, and
-`createAgentMessageSchema`. Errors use the shared `{ error: { message, details? } }`
+Validation uses `registerSchema`, `loginSchema`, `createMessageSchema`,
+`createAgentMessageSchema`, and `createFeedbackSchema`. Errors use the shared
+`{ error: { message, details? } }`
 shape.
 
 #### Agent reply semantics
@@ -102,8 +109,22 @@ the existing Socket.IO `notification` event.
 
 ### Admin and analytics
 
-All `/api/admin/*` routes require an `ADMIN` access token. Analytics routes
-require `AGENT` or `ADMIN`. Client-supplied roles are ignored.
+All `/api/admin/*` routes require an `ADMIN` access token. Full analytics routes
+require `ADMIN`; agents use only the agent-queue route. Client-supplied roles are
+ignored.
+
+## Phase 10 analytics
+
+| Method | Path | Auth | Description |
+| ------ | ---- | ---- | ----------- |
+| POST | `/api/conversations/:id/resolve` | CUSTOMER | Idempotently moves the customer's own active conversation to `RESOLVED`; sets `resolvedByAI` atomically to true only when no ticket or AGENT message exists. |
+| POST | `/api/conversations/:id/feedback` | CUSTOMER | Submits or updates a 1–5 rating and optional comment for the customer's own resolved/closed conversation. |
+| POST | `/api/classify` | AI service internal | Returns one of `ACCOUNTS`, `REFUNDS`, `SECURITY`, `SHIPPING`, or `OTHER` plus confidence. Rejects empty input. |
+| GET | `/api/analytics/overview` | ADMIN | Full analytics overview. |
+| GET | `/api/analytics/timeseries?from=YYYY-MM-DD&to=YYYY-MM-DD` | ADMIN | Inclusive UTC-day data. Response includes zero-filled daily/weekly series, ticket status counts, topic distribution, and satisfaction distribution. |
+| GET | `/api/analytics/agent-queue` | AGENT or ADMIN | Agent-scoped counts for currently assigned open and in-progress tickets only. |
+
+Analytics range days are inclusive UTC calendar days. Weeks begin on ISO Monday in UTC. AI resolution rate is `resolvedByAI / conversationsCreated * 100`; an empty denominator returns `0`. Popular topics read only the closed `Conversation.topic` taxonomy; null is returned as `UNCLASSIFIED`.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
@@ -115,7 +136,7 @@ require `AGENT` or `ADMIN`. Client-supplied roles are ignored.
 | POST | `/api/admin/knowledge/:id/retry` | ADMIN | Retries failed ingestion, claims the job, and returns `202` with a unique retry job ID. |
 | GET | `/api/admin/audit-logs` | ADMIN | Paginated audit history. Filters: `action`, `actorId`, `entityType`, `entityId`, `from`, `to`, `page`, `pageSize`. |
 | GET | `/api/analytics/overview` | AGENT or ADMIN | Returns ticket, conversation, AI-resolution, notification, and knowledge counts. |
-| GET | `/api/analytics/timeseries` | AGENT or ADMIN | Returns inclusive UTC daily series and a summary for `from`/`to` (`YYYY-MM-DD`, maximum 90 days). |
+| GET | `/api/analytics/timeseries` | AGENT or ADMIN | Returns inclusive UTC daily series, weekly buckets, summary totals, AI-resolution counts/rate, popular topic keywords, and satisfaction distribution for `from`/`to` (`YYYY-MM-DD`, maximum 90 days). |
 
 #### Knowledge moderation contract
 

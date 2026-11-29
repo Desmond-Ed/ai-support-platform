@@ -1,5 +1,7 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { Redis } from 'ioredis';
 import { prisma } from '../config/db.js';
 import { env } from '../config/env.js';
 import { verifyAccessToken } from '../utils/jwt.js';
@@ -8,13 +10,12 @@ import { logger } from '../utils/logger.js';
 export const socketRooms = {
   user: (userId: string) => `user:${userId}`,
   conversation: (conversationId: string) => `conversation:${conversationId}`,
-  ticket: (ticketId: string) => `ticket:${ticketId}`,
 };
 
 export type RealtimeEvents = {
   ticket_updated: { ticketId: string; status: string };
   agent_assigned: { ticketId: string; agentId: string };
-  notification: { type: string; message: string; resourceId?: string };
+  notification: { type: string; message: string; resourceId?: string; status?: string };
   conversation_message: {
     messageId: string;
     conversationId: string;
@@ -26,7 +27,7 @@ export type RealtimeEvents = {
 };
 
 export type ResourceSubscription = {
-  resource: 'conversation' | 'ticket';
+  resource: 'conversation';
   resourceId: string;
 };
 
@@ -50,24 +51,7 @@ export async function canSubscribeToResource(
       }),
     );
   }
-
-  return Boolean(
-    await prisma.ticket.findFirst({
-      where:
-        user.role === 'ADMIN'
-          ? { id: subscription.resourceId }
-          : user.role === 'CUSTOMER'
-            ? { id: subscription.resourceId, customerId: user.sub }
-            : {
-                id: subscription.resourceId,
-                OR: [
-                  { customerId: user.sub },
-                  { assignments: { some: { agentId: user.sub, unassignedAt: null } } },
-                ],
-              },
-      select: { id: true },
-    }),
-  );
+  return false;
 }
 
 function accessToken(socket: Socket): string {
@@ -97,6 +81,25 @@ export function authenticateSocket(socket: Socket, next: (error?: Error) => void
   }
 }
 
+function attachRedisAdapter(io: SocketIOServer): void {
+  const pubClient = new Redis(env.REDIS_URL, { lazyConnect: true });
+  const subClient = pubClient.duplicate();
+
+  void Promise.all([pubClient.connect(), subClient.connect()])
+    .then(() => {
+      io.adapter(createAdapter(pubClient, subClient));
+      logger.info('Socket.IO Redis adapter connected');
+    })
+    .catch((error) => {
+      pubClient.disconnect();
+      subClient.disconnect();
+      logger.warn('Socket.IO Redis adapter unavailable; using local delivery and retrying', {
+        error: String(error),
+      });
+      setTimeout(() => attachRedisAdapter(io), 5_000);
+    });
+}
+
 export function initSocketServer(httpServer: HttpServer): SocketIOServer {
   const corsOrigins = [
     ...env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
@@ -109,6 +112,8 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     },
   });
 
+  attachRedisAdapter(io);
+
   io.use(authenticateSocket);
 
   io.on('connection', (socket) => {
@@ -118,7 +123,7 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     socket.on('subscribe', async (subscription: ResourceSubscription, acknowledge?: (response: { ok: boolean }) => void) => {
       if (
         !subscription ||
-        !['conversation', 'ticket'].includes(subscription.resource) ||
+        subscription.resource !== 'conversation' ||
         typeof subscription.resourceId !== 'string' ||
         !subscription.resourceId
       ) {
@@ -140,7 +145,7 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     socket.on('unsubscribe', (subscription: ResourceSubscription) => {
       if (
         subscription &&
-        ['conversation', 'ticket'].includes(subscription.resource) &&
+        subscription.resource === 'conversation' &&
         typeof subscription.resourceId === 'string' &&
         subscription.resourceId
       ) {
@@ -187,10 +192,22 @@ export function emitNotification(
   }
 }
 
-export function emitConversationMessage(
+export async function emitConversationMessage(
   io: SocketIOServer,
   conversationId: string,
   payload: RealtimeEvents['conversation_message'],
-): void {
-  io.to(socketRooms.conversation(conversationId)).emit('conversation_message', payload);
+): Promise<void> {
+  const room = socketRooms.conversation(conversationId);
+  const sockets = await io.in(room).fetchSockets();
+  await Promise.all(
+    sockets.map(async (socket) => {
+      const user = socket.data.user as { sub: string; role: string } | undefined;
+      if (!user) return;
+      const allowed = await canSubscribeToResource(
+        user,
+        { resource: 'conversation', resourceId: conversationId },
+      );
+      if (allowed) socket.emit('conversation_message', payload);
+    }),
+  );
 }

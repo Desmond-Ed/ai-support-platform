@@ -111,10 +111,17 @@ describe('TicketService', () => {
   });
 
   it('assigns an agent and records the assignment transactionally', async () => {
-    const ticket = { id: 'ticket-1', conversationId: 'conversation-1', status: 'OPEN' };
+    const ticket = {
+      id: 'ticket-1',
+      conversationId: 'conversation-1',
+      customerId: 'customer-1',
+      status: 'OPEN',
+    };
     const assignment = { id: 'assignment-1', ticketId: 'ticket-1', agentId: 'agent-1' };
     ticketRepository.findById.mockResolvedValue(ticket);
     ticketRepository.createAssignment.mockResolvedValue(assignment);
+    const emitAgentAssigned = vi.fn();
+    TicketService.setAgentAssignedEmitter(emitAgentAssigned);
 
     const result = await TicketService.assignAgent('ticket-1', 'agent-1', 'actor-1');
 
@@ -135,6 +142,10 @@ describe('TicketService', () => {
         entityId: 'ticket-1',
       }),
       transactionClient,
+    );
+    expect(emitAgentAssigned).toHaveBeenCalledWith(
+      ['customer-1', 'agent-1'],
+      { ticketId: 'ticket-1', agentId: 'agent-1' },
     );
   });
 

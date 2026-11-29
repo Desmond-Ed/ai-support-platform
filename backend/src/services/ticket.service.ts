@@ -13,7 +13,15 @@ export interface CreateTicketInput {
   priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 }
 
+type AgentAssignedEmitter = (userIds: string[], payload: { ticketId: string; agentId: string }) => void;
+
+let emitAgentAssigned: AgentAssignedEmitter | undefined;
+
 export const TicketService = {
+  setAgentAssignedEmitter(agentAssigned: AgentAssignedEmitter): void {
+    emitAgentAssigned = agentAssigned;
+  },
+
   async listForCustomer(customerId: string): Promise<Ticket[]> {
     return TicketRepository.findByCustomerId(customerId);
   },
@@ -110,6 +118,7 @@ export const TicketService = {
         resourceId: ticketId,
       }),
     ]);
+    emitAgentAssigned?.([result.ticket.customerId, agentId], { ticketId, agentId });
     return result.assignment;
   },
 
@@ -166,6 +175,7 @@ export const TicketService = {
       type: 'TICKET_STATUS_CHANGED',
       message: `Ticket status changed to ${status}`,
       resourceId: ticketId,
+      status,
     })];
     if (status === 'RESOLVED') {
       notifications.push(NotificationService.create(result.ticket.customerId, 'TICKET_RESOLVED', {

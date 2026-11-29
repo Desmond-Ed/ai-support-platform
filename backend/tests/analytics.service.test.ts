@@ -33,4 +33,17 @@ describe('AnalyticsService', () => {
 
     expect(result.aiResolutionRate).toBe(25);
   });
+
+  it('returns zero AI resolution rate when no conversations exist', async () => {
+    prisma.ticket.groupBy.mockResolvedValue([]);
+    prisma.conversation.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0);
+    prisma.notification.count.mockResolvedValue(0);
+    prisma.knowledgeDocument.groupBy.mockResolvedValue([]);
+
+    const result = await AnalyticsService.overview();
+
+    expect(result.aiResolutionRate).toBe(0);
+  });
 });

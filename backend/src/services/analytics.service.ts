@@ -111,7 +111,7 @@ function buildTopics(rows: Array<{ topic: string | null; count: number }>): Topi
   for (const row of rows) {
     const topic = row.topic && TOPIC_TAXONOMY.includes(row.topic as typeof TOPIC_TAXONOMY[number])
       ? row.topic
-      : 'UNCLASSIFIED';
+      : 'OTHER';
     counts.set(topic, (counts.get(topic) ?? 0) + Number(row.count));
   }
 

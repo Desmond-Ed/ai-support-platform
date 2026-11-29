@@ -55,6 +55,20 @@ describe('auth middleware', () => {
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
   });
 
+  it('returns 403 for CUSTOMER and AGENT roles on admin-only middleware', () => {
+    for (const role of ['CUSTOMER', 'AGENT'] as const) {
+      const next = vi.fn() as NextFunction;
+
+      requireRole('ADMIN')(
+        request({ user: { id: 'user-1', role } }),
+        response,
+        next,
+      );
+
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+    }
+  });
+
   it('continues when the authenticated role is allowed', () => {
     const next = vi.fn() as NextFunction;
 

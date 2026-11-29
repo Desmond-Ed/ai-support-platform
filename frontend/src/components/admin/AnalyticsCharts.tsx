@@ -162,7 +162,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
         </ResponsiveContainer>
       </ChartCard>
 
-      <ChartCard testId="chart-popular-topics" title="Popular topics" subtitle="Closed-topic classification; null means unclassified">
+      <ChartCard testId="chart-popular-topics" title="Popular topics" subtitle="Closed taxonomy; unknown topics fall back to OTHER">
         {data.topics.length === 0 ? (
           <EmptyChart message="No customer messages in this range." />
         ) : (

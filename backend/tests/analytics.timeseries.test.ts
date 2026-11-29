@@ -86,7 +86,7 @@ describe('AnalyticsService.timeseries', () => {
     ]);
     expect(result.topics).toEqual([
       { topic: 'REFUNDS', count: 3 },
-      { topic: 'UNCLASSIFIED', count: 1 },
+      { topic: 'OTHER', count: 1 },
     ]);
     expect(result.satisfaction).toEqual({
       averageRating: 4.75,

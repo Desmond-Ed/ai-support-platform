@@ -122,6 +122,17 @@ retrieval until an explicit moderation decision is audited.
 - An agent being unassigned from a conversation is `SetNull`
   (`Conversation.agentId`), not a cascade delete of the conversation.
 
+## Phase 10 analytics migration
+
+Migration `20261126090000_phase10_analytics_topics` adds:
+
+- `ConversationTopic` enum: `ACCOUNTS`, `REFUNDS`, `SECURITY`, `SHIPPING`, `OTHER`.
+- Nullable `conversations.topic` for queued classification.
+- A PostgreSQL `conversation_feedback_rating_check` constraint requiring `rating BETWEEN 1 AND 5`.
+- A forward backfill that sets `conversations.resolvedByAI` for resolved/closed rows with no ticket and no AGENT message, and clears the flag for all other resolved/closed rows.
+
+The migration applies to a fresh database and is forward-compatible with existing conversation, ticket, message, and feedback rows. Node owns all writes to `topic`, `resolvedByAI`, and feedback; Python returns classification only and never writes Prisma application state.
+
 ## Verification command
 
 Run the following from `backend` after schema changes:
@@ -140,6 +151,7 @@ Committed migrations:
 - `20260921143341_init_phase2_schema`
 - `20260923155514_add_knowledge_document_content`
 - `20261026180000_add_knowledge_moderation`
+- `20261126090000_phase10_analytics_topics`
 
 `npm run test:integration` uses the isolated E2E PostgreSQL by default
 (`postgresql://postgres:postgres@localhost:5433/ai_support_platform_e2e`) or

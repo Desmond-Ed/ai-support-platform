@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type AnalyticsOverview, type Notification, type Ticket } from './services/api';
+import { api, type AgentQueueAnalytics, type AnalyticsOverview, type Notification, type Ticket } from './services/api';
 import { createSocket } from './services/socket';
 import { CustomerChat } from './components/CustomerChat';
 import { OperationsDashboard } from './components/admin/OperationsDashboard';
@@ -12,6 +12,7 @@ function App() {
   const [password, setPassword] = useState('');
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
+  const [agentQueue, setAgentQueue] = useState<AgentQueueAnalytics | null>(null);
   const [error, setError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -32,7 +33,12 @@ function App() {
     api.tickets(token, role)
       .then((ticketResponse) => active && setTickets(ticketResponse.tickets))
       .catch((requestError: Error) => active && setError(requestError.message));
-    if (role === 'ADMIN' || role === 'AGENT') {
+    if (role === 'AGENT') {
+      api.agentQueueAnalytics(token)
+        .then((queue) => active && setAgentQueue(queue))
+        .catch((requestError: Error) => active && setError(requestError.message));
+    }
+    if (role === 'ADMIN') {
       api.analytics(token)
         .then((analyticsResponse) => active && setOverview(analyticsResponse.overview))
         .catch((requestError: Error) => active && setError(requestError.message));
@@ -200,10 +206,22 @@ function App() {
         {token && role === 'CUSTOMER' && <CustomerChat token={token} />}
 
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Metric label="Conversations" value={overview?.conversations ?? '-'} />
-          <Metric label="Resolved by AI" value={overview ? `${Math.round(overview.aiResolutionRate)}%` : '-'} />
-          <Metric label="AI resolutions" value={overview?.resolvedByAI ?? '-'} />
-          <Metric label="Unread notifications" value={overview?.unreadNotifications ?? notifications.filter((item) => !item.read).length} />
+          {role === 'AGENT' ? (
+            <>
+              <Metric label="Open queue" value={agentQueue?.open ?? '-'} />
+              <Metric label="In-progress queue" value={agentQueue?.inProgress ?? '-'} />
+              <Metric label="Unread notifications" value={notifications.filter((item) => !item.read).length} />
+            </>
+          ) : role === 'ADMIN' ? (
+            <>
+              <Metric label="Conversations" value={overview?.conversations ?? '-'} />
+              <Metric label="Resolved by AI" value={overview ? `${Math.round(overview.aiResolutionRate)}%` : '-'} />
+              <Metric label="AI resolutions" value={overview?.resolvedByAI ?? '-'} />
+              <Metric label="Unread notifications" value={overview?.unreadNotifications ?? notifications.filter((item) => !item.read).length} />
+            </>
+          ) : (
+            <Metric label="Unread notifications" value={notifications.filter((item) => !item.read).length} />
+          )}
         </section>
 
         <section className="mt-8 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
@@ -258,7 +276,7 @@ function App() {
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5"><h2 className="text-lg font-semibold">Ticket analytics</h2><div className="mt-4 space-y-3">{overview?.ticketsByStatus.map((item) => <div className="flex items-center justify-between text-sm" key={item.status}><span className="text-slate-400">{item.status.replace('_', ' ')}</span><span className="font-semibold">{item._count._all}</span></div>) || <p className="text-sm text-slate-500">Analytics appear for agents and admins.</p>}</div></div>
         </section>
 
-        {token && (role === 'ADMIN' || role === 'AGENT') && (
+        {token && role === 'ADMIN' && (
           <OperationsDashboard role={role} token={token} />
         )}
       </div>

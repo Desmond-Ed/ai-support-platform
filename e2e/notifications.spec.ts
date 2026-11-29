@@ -104,12 +104,12 @@ test.describe('Realtime notifications', () => {
 });
 
 test.describe('Analytics overview', () => {
-  test('agent sees analytics metrics', async ({ page }) => {
+  test('agent sees scoped queue metrics', async ({ page }) => {
     await loginSeeded(page, 'AGENT');
-    await expect(page.getByText('Conversations', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Resolved by AI', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('analytics-panel').getByText('AI resolutions', { exact: true })).toBeVisible();
+    await expect(page.getByText('Open queue', { exact: true })).toBeVisible();
+    await expect(page.getByText('In-progress queue', { exact: true })).toBeVisible();
     await expect(page.getByText('Unread notifications', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('analytics-panel')).toHaveCount(0);
   });
 
   test('customer sees the analytics placeholder instead of operations metrics', async ({ page }) => {

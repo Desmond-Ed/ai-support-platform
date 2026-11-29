@@ -2,6 +2,7 @@ import { createServer } from 'http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { startKnowledgeIngestionWorker } from './queues/knowledgeQueue.js';
+import { startTopicClassificationWorker } from './queues/topicQueue.js';
 import { logger } from './utils/logger.js';
 import { initSocketServer } from './sockets/index.js';
 import { emitConversationMessage, emitNotification, emitTicketUpdated } from './sockets/index.js';
@@ -28,6 +29,7 @@ ConversationService.setEmitter((conversationId, payload) => {
   emitConversationMessage(io, conversationId, payload);
 });
 startKnowledgeIngestionWorker();
+startTopicClassificationWorker();
 
 httpServer.listen(env.PORT, () => {
   logger.info(`Backend listening on port ${env.PORT}`, { env: env.NODE_ENV });

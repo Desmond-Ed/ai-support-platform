@@ -43,6 +43,14 @@ enum ConversationStatus {
   CLOSED
 }
 
+enum ConversationTopic {
+  ACCOUNTS
+  REFUNDS
+  SECURITY
+  SHIPPING
+  OTHER
+}
+
 enum MessageSenderType {
   CUSTOMER
   AI
@@ -159,6 +167,7 @@ model Conversation {
   // Denormalized for the Phase 10 "AI resolution rate" chart
   // (resolvedByAI / totalConversations * 100) without an expensive join.
   resolvedByAI Boolean @default(false)
+  topic        ConversationTopic?
 
   createdAt  DateTime  @default(now()) @db.Timestamptz
   updatedAt  DateTime  @updatedAt @db.Timestamptz

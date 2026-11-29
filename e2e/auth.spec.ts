@@ -111,6 +111,11 @@ test.describe('Authentication', () => {
     const analytics = await request.get(`${BACKEND_URL}/api/analytics/overview`, {
       headers: { Authorization: `Bearer ${agent.accessToken}` },
     });
-    expect(analytics.status()).toBe(200);
+    expect(analytics.status()).toBe(403);
+
+    const agentQueue = await request.get(`${BACKEND_URL}/api/analytics/agent-queue`, {
+      headers: { Authorization: `Bearer ${agent.accessToken}` },
+    });
+    expect(agentQueue.status()).toBe(200);
   });
 });

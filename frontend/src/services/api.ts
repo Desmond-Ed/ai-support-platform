@@ -13,6 +13,8 @@ export type Notification = {
   createdAt: string;
 };
 
+export type AgentQueueAnalytics = { open: number; inProgress: number };
+
 export type AnalyticsOverview = {
   conversations: number;
   resolvedByAI: number;
@@ -64,6 +66,7 @@ export type AnalyticsTimeseries = {
   };
   topics: AnalyticsTopic[];
   satisfaction: AnalyticsSatisfaction;
+  ticketsByStatus: Array<{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; _count: { _all: number } }>;
 };
 
 export type KnowledgeModerationStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'ARCHIVED';
@@ -119,6 +122,7 @@ export type Conversation = {
   id: string;
   status: 'AI_HANDLING' | 'ESCALATED' | 'WITH_AGENT' | 'RESOLVED' | 'CLOSED';
   updatedAt: string;
+  feedback?: { rating: number; comment: string | null } | null;
 };
 
 export type ConversationMessage = {
@@ -200,8 +204,15 @@ export const api = {
   markAllNotificationsRead: (token: string) =>
     request<{ count: number }>(token, '/notifications/read-all', { method: 'PATCH' }),
   analytics: (token: string) => request<{ overview: AnalyticsOverview }>(token, '/analytics/overview'),
+  agentQueueAnalytics: (token: string) => request<{ open: number; inProgress: number }>(token, '/analytics/agent-queue'),
   analyticsTimeseries: (token: string, params: { from?: string; to?: string } = {}) =>
     request<AnalyticsTimeseries>(token, `/analytics/timeseries${queryString(params)}`),
+  markResolved: (token: string, conversationId: string) =>
+    request<{ conversation: Conversation }>(
+      token,
+      `/conversations/${conversationId}/resolve`,
+      { method: 'POST', body: '{}' },
+    ),
   submitFeedback: (
     token: string,
     conversationId: string,

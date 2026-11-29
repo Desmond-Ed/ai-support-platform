@@ -6,10 +6,22 @@ import { analyticsTimeseriesQuerySchema } from '../validators/analytics.validato
 
 export const analyticsRouter = Router();
 
-analyticsRouter.use(authenticate, requireRole('ADMIN', 'AGENT'));
-analyticsRouter.get('/overview', AnalyticsController.overview);
+analyticsRouter.get(
+  '/agent-queue',
+  authenticate,
+  requireRole('AGENT', 'ADMIN'),
+  AnalyticsController.agentQueue,
+);
+analyticsRouter.get(
+  '/overview',
+  authenticate,
+  requireRole('ADMIN'),
+  AnalyticsController.overview,
+);
 analyticsRouter.get(
   '/timeseries',
+  authenticate,
+  requireRole('ADMIN'),
   validateQuery(analyticsTimeseriesQuerySchema),
   AnalyticsController.timeseries,
 );

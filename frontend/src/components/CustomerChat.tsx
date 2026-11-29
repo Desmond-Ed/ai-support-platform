@@ -64,6 +64,7 @@ export function CustomerChat({ token }: { token: string }) {
   const [isCreating, setIsCreating] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isHandingOff, setIsHandingOff] = useState(false);
+  const [isResolving, setIsResolving] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [error, setError] = useState('');
   const [degraded, setDegraded] = useState(false);
@@ -170,8 +171,8 @@ export function CustomerChat({ token }: { token: string }) {
     setMessages([]);
     setError('');
     setDegraded(false);
-    setFeedbackRating(0);
-    setFeedbackComment('');
+    setFeedbackRating(conversations.find((item) => item.id === conversationId)?.feedback?.rating ?? 0);
+    setFeedbackComment(conversations.find((item) => item.id === conversationId)?.feedback?.comment ?? '');
     setFeedbackSubmitted(false);
     setIsLoadingHistory(true);
     setActiveId(conversationId);
@@ -240,6 +241,22 @@ export function CustomerChat({ token }: { token: string }) {
     }
   }
 
+  async function markResolved() {
+    if (!activeConversation || isResolving) return;
+    setError('');
+    setIsResolving(true);
+    try {
+      const { conversation } = await api.markResolved(token, activeConversation.id);
+      setConversations((current) => current.map((item) => (
+        item.id === conversation.id ? conversation : item
+      )));
+    } catch (resolveError) {
+      setError(resolveError instanceof Error ? resolveError.message : 'Unable to resolve conversation.');
+    } finally {
+      setIsResolving(false);
+    }
+  }
+
   async function submitFeedback(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeConversation || feedbackRating === 0 || isSubmittingFeedback) return;
@@ -273,6 +290,15 @@ export function CustomerChat({ token }: { token: string }) {
           <h2 id="customer-chat-heading" className="mt-1 font-sans text-lg font-semibold">Your conversations</h2>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            data-testid="chat-mark-resolved"
+            type="button"
+            className="rounded-lg border border-resolved-ink px-3 py-2 font-sans text-sm font-semibold text-resolved-ink disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={!activeConversation || activeConversation.status === 'RESOLVED' || activeConversation.status === 'CLOSED' || isResolving}
+            onClick={markResolved}
+          >
+            {isResolving ? 'Resolving…' : 'This solved my problem'}
+          </button>
           <button
             data-testid="chat-handoff"
             type="button"

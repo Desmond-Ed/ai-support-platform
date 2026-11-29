@@ -94,6 +94,18 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (request.method === 'POST' && url.pathname === '/api/classify') {
+    const payload = await readJson(request);
+    const text = Array.isArray(payload.messages) ? payload.messages.join(' ').toLowerCase() : '';
+    let topic = 'OTHER';
+    if (text.includes('refund') || text.includes('return')) topic = 'REFUNDS';
+    else if (text.includes('shipping') || text.includes('delivery') || text.includes('tracking')) topic = 'SHIPPING';
+    else if (text.includes('password') || text.includes('login') || text.includes('account')) topic = 'ACCOUNTS';
+    else if (text.includes('security') || text.includes('breach') || text.includes('fraud')) topic = 'SECURITY';
+    send(response, 200, { topic, confidence: topic === 'OTHER' ? 0.5 : 0.9 });
+    return;
+  }
+
   if (request.method === 'POST' && url.pathname === '/v1/chat/completions') {
     const payload = await readJson(request);
     const messages = Array.isArray(payload.messages) ? payload.messages : [];

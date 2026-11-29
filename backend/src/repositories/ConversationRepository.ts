@@ -1,4 +1,5 @@
 import { prisma } from '../config/db.js';
+import { AppError } from '../utils/AppError.js';
 import type {
   Conversation,
   ConversationStatus,
@@ -12,8 +13,9 @@ export const ConversationRepository = {
   async findByCustomerId(customerId: string, db: Db = prisma): Promise<Conversation[]> {
     return db.conversation.findMany({
       where: { customerId },
+      include: { feedback: { select: { rating: true, comment: true } } },
       orderBy: { updatedAt: 'desc' },
-    });
+    }) as Promise<Conversation[]>;
   },
 
   async create(customerId: string, db: Db = prisma): Promise<Conversation> {
@@ -131,6 +133,33 @@ export const ConversationRepository = {
         status,
         ...(typeof resolvedAt !== 'undefined' ? { resolvedAt } : {}),
       },
+    });
+  },
+
+  async markResolved(
+    conversationId: string,
+    customerId: string,
+  ): Promise<Conversation> {
+    return prisma.$transaction(async (tx) => {
+      const conversation = await tx.conversation.findFirst({
+        where: { id: conversationId, customerId },
+        include: { tickets: { select: { id: true } }, messages: { select: { senderType: true } } },
+      });
+      if (!conversation) {
+        throw new AppError('Conversation not found', 404);
+      }
+      if (conversation.status === 'RESOLVED' || conversation.status === 'CLOSED') {
+        return conversation;
+      }
+
+      const resolvedByAI =
+        conversation.tickets.length === 0 &&
+        !conversation.messages.some((message) => message.senderType === 'AGENT');
+
+      return tx.conversation.update({
+        where: { id: conversationId },
+        data: { status: 'RESOLVED', resolvedAt: new Date(), resolvedByAI },
+      });
     });
   },
 

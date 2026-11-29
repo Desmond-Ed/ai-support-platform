@@ -109,8 +109,22 @@ the existing Socket.IO `notification` event.
 
 ### Admin and analytics
 
-All `/api/admin/*` routes require an `ADMIN` access token. Analytics routes
-require `AGENT` or `ADMIN`. Client-supplied roles are ignored.
+All `/api/admin/*` routes require an `ADMIN` access token. Full analytics routes
+require `ADMIN`; agents use only the agent-queue route. Client-supplied roles are
+ignored.
+
+## Phase 10 analytics
+
+| Method | Path | Auth | Description |
+| ------ | ---- | ---- | ----------- |
+| POST | `/api/conversations/:id/resolve` | CUSTOMER | Idempotently moves the customer's own active conversation to `RESOLVED`; sets `resolvedByAI` atomically to true only when no ticket or AGENT message exists. |
+| POST | `/api/conversations/:id/feedback` | CUSTOMER | Submits or updates a 1–5 rating and optional comment for the customer's own resolved/closed conversation. |
+| POST | `/api/classify` | AI service internal | Returns one of `ACCOUNTS`, `REFUNDS`, `SECURITY`, `SHIPPING`, or `OTHER` plus confidence. Rejects empty input. |
+| GET | `/api/analytics/overview` | ADMIN | Full analytics overview. |
+| GET | `/api/analytics/timeseries?from=YYYY-MM-DD&to=YYYY-MM-DD` | ADMIN | Inclusive UTC-day data. Response includes zero-filled daily/weekly series, ticket status counts, topic distribution, and satisfaction distribution. |
+| GET | `/api/analytics/agent-queue` | AGENT or ADMIN | Agent-scoped counts for currently assigned open and in-progress tickets only. |
+
+Analytics range days are inclusive UTC calendar days. Weeks begin on ISO Monday in UTC. AI resolution rate is `resolvedByAI / conversationsCreated * 100`; an empty denominator returns `0`. Popular topics read only the closed `Conversation.topic` taxonomy; null is returned as `UNCLASSIFIED`.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |

@@ -38,22 +38,7 @@ export interface SatisfactionSummary {
   distribution: Array<{ rating: number; count: number }>;
 }
 
-const TOPIC_STOPWORDS = new Set([
-  'about', 'after', 'again', 'against', 'also', 'another', 'anything', 'around', 'because',
-  "aren't", "can't", "couldn't", "didn't", "doesn't", "don't", "hadn't", "hasn't", "haven't",
-  "isn't", "shouldn't", "wasn't", "weren't", "won't", "wouldn't", "i'll", "i'm", "i've", "it's",
-  "let's", "that's", "there's", "they're", "they've", "we're", "we've", "what's", "you're",
-  "you've", 'getting', 'going', 'looking', 'okay', 'trying', 'yeah',
-  'been', 'before', 'being', 'between', 'both', 'cannot', 'could', 'does', 'doing', 'done',
-  'down', 'during', 'each', 'even', 'ever', 'from', 'further', 'have', 'having', 'hello',
-  'help', 'here', 'hers', 'herself', 'himself', 'into', 'itself', 'just', 'know', 'like',
-  'make', 'many', 'might', 'more', 'most', 'much', 'must', 'myself', 'need', 'never',
-  'only', 'other', 'ours', 'ourselves', 'over', 'please', 'really', 'same', 'should',
-  'since', 'some', 'still', 'such', 'than', 'thank', 'thanks', 'that', 'their', 'theirs',
-  'them', 'themselves', 'then', 'there', 'these', 'they', 'thing', 'things', 'this',
-  'those', 'through', 'under', 'until', 'very', 'want', 'were', 'what', 'when', 'where',
-  'which', 'while', 'will', 'with', 'would', 'your', 'yours', 'yourself', 'yourselves',
-]);
+const TOPIC_TAXONOMY = ['ACCOUNTS', 'REFUNDS', 'SECURITY', 'SHIPPING', 'OTHER'] as const;
 
 function roundSeconds(value: number | null | undefined): number | null {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
@@ -121,20 +106,17 @@ function buildWeekly(series: AnalyticsDay[]): AnalyticsWeek[] {
   }));
 }
 
-function extractTopics(messages: Array<{ content: string }>, limit = 8): TopicCount[] {
+function buildTopics(rows: Array<{ topic: string | null; count: number }>): TopicCount[] {
   const counts = new Map<string, number>();
-
-  for (const { content } of messages) {
-    const words = content.toLowerCase().match(/[a-z][a-z0-9'-]{3,}/g) ?? [];
-    for (const word of words) {
-      if (TOPIC_STOPWORDS.has(word)) continue;
-      counts.set(word, (counts.get(word) ?? 0) + 1);
-    }
+  for (const row of rows) {
+    const topic = row.topic && TOPIC_TAXONOMY.includes(row.topic as typeof TOPIC_TAXONOMY[number])
+      ? row.topic
+      : 'UNCLASSIFIED';
+    counts.set(topic, (counts.get(topic) ?? 0) + Number(row.count));
   }
 
   return [...counts.entries()]
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-    .slice(0, limit)
     .map(([topic, count]) => ({ topic, count }));
 }
 
@@ -155,6 +137,21 @@ function buildSatisfaction(rows: Array<{ rating: number; count: number }>): Sati
 }
 
 export const AnalyticsService = {
+  async agentQueue(agentId: string) {
+    const tickets = await prisma.ticket.findMany({
+      where: {
+        assignments: {
+          some: { agentId, unassignedAt: null },
+        },
+      },
+      select: { status: true },
+    });
+    return {
+      open: tickets.filter((ticket) => ticket.status === 'OPEN').length,
+      inProgress: tickets.filter((ticket) => ticket.status === 'IN_PROGRESS').length,
+    };
+  },
+
   async overview() {
     const [ticketsByStatus, conversations, resolvedByAI, unreadNotifications, knowledgeByStatus] =
       await Promise.all([
@@ -177,13 +174,14 @@ export const AnalyticsService = {
 
   async timeseries(query: AnalyticsQuery) {
     const range = resolveDateRange(query.from, query.to, { defaultDays: 30, maxDays: 90 });
-    const [conversations, ticketsCreated, ticketsResolved, ratingRows, customerMessages] =
+    const [conversations, ticketsCreated, ticketsResolved, ratingRows, topicRows, ticketsByStatus] =
       await Promise.all([
         AnalyticsRepository.conversationsCreatedByDay(range.fromDate, range.toDateExclusive),
         AnalyticsRepository.ticketsCreatedByDay(range.fromDate, range.toDateExclusive),
         AnalyticsRepository.ticketsResolvedByDay(range.fromDate, range.toDateExclusive),
         AnalyticsRepository.ratingDistribution(range.fromDate, range.toDateExclusive),
-        AnalyticsRepository.customerMessagesInRange(range.fromDate, range.toDateExclusive),
+        AnalyticsRepository.topicDistribution(range.fromDate, range.toDateExclusive),
+        AnalyticsRepository.ticketsByStatus(),
       ]);
 
     const conversationCounts = new Map(
@@ -252,7 +250,8 @@ export const AnalyticsService = {
         aiResolutions: totals.aiResolutions,
         aiResolutionRate: percent(totals.aiResolutions, totals.conversationsCreated),
       },
-      topics: extractTopics(customerMessages),
+      ticketsByStatus,
+      topics: buildTopics(topicRows),
       satisfaction: buildSatisfaction(ratingRows),
     };
   },

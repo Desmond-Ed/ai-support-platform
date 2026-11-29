@@ -2,8 +2,8 @@
 
 ## Current state
 
-The active project is the repository root (branch `main`). The
-customer-to-agent workflow plus operational analytics,
+The active implementation branch is `analytics-six-charts`. The repository
+(customer-to-agent workflow plus operational analytics,
 audit visibility, and knowledge moderation are implemented and verified locally
 and in hosted CI, including database-backed integration tests and browser E2E
 coverage. Deployment preparation now targets Vercel + Render + Neon + Aiven
@@ -149,13 +149,13 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend: 70 Vitest tests, TypeScript build, and ESLint pass.
+- Backend: 76 Vitest tests, TypeScript build, and ESLint pass.
 - Backend integration: 11 DB-backed tests pass against the isolated E2E
   PostgreSQL.
-- AI service: 39 pytest tests pass, 1 opt-in DB test is skipped in the default
+- AI service: 40 pytest tests collect; 39 pass and 1 opt-in DB test is skipped in the default
   run; the DB-backed retrieval test passed separately. Ruff passes.
 - Frontend: TypeScript/Vite build and ESLint pass.
-- E2E: the latest 37 Playwright tests pass with 4 workers after the audit fixes.
+- E2E: the latest 37 Playwright tests pass with 2 CI workers; repeat-each=2 produced 74/74 passes.
   Earlier repeatability evidence from before those fixes was 74/74 with
   `--repeat-each=2`; that run does not cover the subsequent fixes.
 - Migration: all migrations apply cleanly to a fresh database; the moderation

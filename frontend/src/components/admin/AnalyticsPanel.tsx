@@ -131,6 +131,20 @@ export function AnalyticsPanel({ token }: { token: string }) {
             <Metric label="Avg resolution" value={formatDuration(data.summary.averageResolutionSeconds)} />
           </div>
           <AnalyticsCharts data={data} />
+          <div className="mt-5 grid gap-2 sm:grid-cols-4" data-testid="ticket-status-counts">
+            {['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((status) => {
+              const count = data.ticketsByStatus.find((item) => item.status === status)?._count._all ?? 0;
+              return <Metric key={status} label={status.replace('_', ' ')} value={count} />;
+            })}
+          </div>
+          <details className="mt-5 rounded-lg border border-slate-800 p-3" data-testid="analytics-text-fallback">
+            <summary className="cursor-pointer text-sm text-slate-300">Accessible chart data</summary>
+            <div className="mt-3 grid gap-4 lg:grid-cols-3">
+              <table className="text-left text-sm"><thead><tr><th>Week</th><th>Conversations</th></tr></thead><tbody>{data.weekly.map((week) => <tr key={week.weekStart}><td>{week.weekStart}</td><td>{week.conversationsCreated}</td></tr>)}</tbody></table>
+              <table className="text-left text-sm"><thead><tr><th>Topic</th><th>Count</th></tr></thead><tbody>{data.topics.map((topic) => <tr key={topic.topic}><td>{topic.topic}</td><td>{topic.count}</td></tr>)}</tbody></table>
+              <table className="text-left text-sm"><thead><tr><th>Rating</th><th>Count</th></tr></thead><tbody>{data.satisfaction.distribution.map((item) => <tr key={item.rating}><td>{item.rating}</td><td>{item.count}</td></tr>)}</tbody></table>
+            </div>
+          </details>
           <div className="mt-5 overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="text-xs uppercase tracking-wide text-slate-500">

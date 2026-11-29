@@ -81,8 +81,9 @@
 - Playwright smoke-test project and production Docker Compose override exist.
 - AI responses expose token usage and estimated cost, with structured usage
    logging.
-
-### Operational analytics, audit visibility, and knowledge moderation
+- Phase 10 adds the customer mark-resolved action, AI-resolution backfill and
+  transaction rule, customer ratings, a nullable closed-taxonomy topic column,
+  queued Python classification, and the six-chart admin analytics surface.
 
 - Admin knowledge moderation queue/detail APIs with status/search filters,
   pagination, optimistic `moderationVersion`, approval readiness checks, bounded

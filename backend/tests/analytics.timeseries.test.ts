@@ -5,7 +5,8 @@ const repository = vi.hoisted(() => ({
   ticketsCreatedByDay: vi.fn(),
   ticketsResolvedByDay: vi.fn(),
   ratingDistribution: vi.fn(),
-  customerMessagesInRange: vi.fn(),
+  topicDistribution: vi.fn(),
+  ticketsByStatus: vi.fn(),
 }));
 
 vi.mock('../src/config/db.js', () => ({ prisma: {} }));
@@ -20,7 +21,8 @@ beforeEach(() => {
   repository.ticketsCreatedByDay.mockResolvedValue([]);
   repository.ticketsResolvedByDay.mockResolvedValue([]);
   repository.ratingDistribution.mockResolvedValue([]);
-  repository.customerMessagesInRange.mockResolvedValue([]);
+  repository.topicDistribution.mockResolvedValue([]);
+  repository.ticketsByStatus.mockResolvedValue([]);
 });
 
 describe('AnalyticsService.timeseries', () => {
@@ -37,9 +39,9 @@ describe('AnalyticsService.timeseries', () => {
       { rating: 4, count: 1 },
       { rating: 5, count: 3 },
     ]);
-    repository.customerMessagesInRange.mockResolvedValue([
-      { content: 'Where is my refund? Refund please.' },
-      { content: 'Refund and shipping update' },
+    repository.topicDistribution.mockResolvedValue([
+      { topic: 'REFUNDS', count: 3 },
+      { topic: null, count: 1 },
     ]);
 
     const result = await AnalyticsService.timeseries({ from: '2026-01-05', to: '2026-01-06' });
@@ -82,7 +84,10 @@ describe('AnalyticsService.timeseries', () => {
         aiResolutionRate: 50,
       },
     ]);
-    expect(result.topics[0]).toEqual({ topic: 'refund', count: 3 });
+    expect(result.topics).toEqual([
+      { topic: 'REFUNDS', count: 3 },
+      { topic: 'UNCLASSIFIED', count: 1 },
+    ]);
     expect(result.satisfaction).toEqual({
       averageRating: 4.75,
       totalFeedback: 4,

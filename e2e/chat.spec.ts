@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { AI_OUTAGE_MARKER, GROUNDED_ANSWER } from './support/config';
+import { AI_OUTAGE_MARKER, BACKEND_URL, GROUNDED_ANSWER, SEEDED_USERS } from './support/config';
 import {
+  apiCreateConversation,
   apiGetConversations,
+  apiLogin,
   apiGetMessages,
   apiGetTickets,
   apiRegisterCustomer,
@@ -76,6 +78,39 @@ test('AI provider outage produces a persisted degraded escalation, not a fake AI
 
   const tickets = await apiGetTickets(request, session.accessToken);
   expect(tickets.filter((ticket) => ticket.conversationId === conversation.id)).toHaveLength(1);
+});
+
+test('customer marks a conversation resolved and rates it', async ({ page, request }) => {
+  const { credentials, session } = await apiRegisterCustomer(request, 'chat-rating');
+  const conversation = await apiCreateConversation(request, session.accessToken);
+  await login(page, credentials, 'CUSTOMER');
+  await openConversation(page, conversation.id);
+
+  const resolveResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith(`/api/conversations/${conversation.id}/resolve`),
+  );
+  await page.getByTestId('chat-mark-resolved').click();
+  expect((await resolveResponse).status()).toBe(200);
+  await expect(page.getByTestId('chat-feedback')).toBeVisible();
+
+  await page.getByTestId('chat-feedback-rating-5').click();
+  const feedbackResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith(`/api/conversations/${conversation.id}/feedback`),
+  );
+  await page.getByTestId('chat-feedback-submit').click();
+  expect((await feedbackResponse).status()).toBe(200);
+
+  const admin = await apiLogin(request, SEEDED_USERS.ADMIN);
+  const analyticsResponse = await request.get(`${BACKEND_URL}/api/analytics/timeseries`, {
+    headers: { Authorization: `Bearer ${admin.accessToken}` },
+  });
+  expect(analyticsResponse.status()).toBe(200);
+  const analytics = await analyticsResponse.json() as { satisfaction: { totalFeedback: number } };
+  expect(analytics.satisfaction.totalFeedback).toBeGreaterThanOrEqual(1);
 });
 
 test('repeated manual handoff keeps one ticket and one system handoff message', async ({

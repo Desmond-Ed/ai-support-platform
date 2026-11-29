@@ -41,13 +41,15 @@ function ChartCard({
   title,
   subtitle,
   children,
+  testId,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
+  testId: string;
 }) {
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+    <section data-testid={testId} className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
       <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
       <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
       <div className="mt-4 h-56 w-full">{children}</div>
@@ -67,7 +69,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
 
   return (
     <div className="mt-6 grid gap-4 lg:grid-cols-2" data-testid="analytics-charts">
-      <ChartCard title="Daily conversations" subtitle="New conversations per UTC day">
+      <ChartCard testId="chart-daily-conversations" title="Daily conversations" subtitle="New conversations per UTC day">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data.series} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
             <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
@@ -86,7 +88,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
         </ResponsiveContainer>
       </ChartCard>
 
-      <ChartCard title="Ticket volume" subtitle="Tickets created vs resolved per UTC day">
+      <ChartCard testId="chart-ticket-volume" title="Ticket volume" subtitle="Tickets created vs resolved per UTC day">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data.series} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
             <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
@@ -115,6 +117,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
       </ChartCard>
 
       <ChartCard
+        testId="chart-ai-resolution-rate"
         title="AI resolution rate"
         subtitle="Share of conversations resolved without a human"
       >
@@ -137,6 +140,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
       </ChartCard>
 
       <ChartCard
+        testId="chart-weekly-conversations"
         title="Weekly activity"
         subtitle="Conversations and tickets grouped by week (Monday start)"
       >
@@ -158,7 +162,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
         </ResponsiveContainer>
       </ChartCard>
 
-      <ChartCard title="Popular topics" subtitle="Most frequent keywords in customer messages">
+      <ChartCard testId="chart-popular-topics" title="Popular topics" subtitle="Closed-topic classification; null means unclassified">
         {data.topics.length === 0 ? (
           <EmptyChart message="No customer messages in this range." />
         ) : (
@@ -179,6 +183,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsTimeseries }) {
       </ChartCard>
 
       <ChartCard
+        testId="chart-customer-satisfaction"
         title="Customer satisfaction"
         subtitle={
           averageRating === null

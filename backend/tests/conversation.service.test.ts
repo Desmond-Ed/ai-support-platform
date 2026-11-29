@@ -21,6 +21,7 @@ const conversationRepository = vi.hoisted(() => ({
   createSystemMessage: vi.fn(),
   createAgentMessage: vi.fn(),
   updateStatus: vi.fn(),
+  markResolved: vi.fn(),
   upsertFeedback: vi.fn(),
 }));
 
@@ -433,6 +434,25 @@ describe('ConversationService', () => {
       ConversationService.addAgentMessage('conversation-1', { content: 'Reply' }, 'agent-1', 'AGENT'),
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(conversationRepository.createAgentMessage).not.toHaveBeenCalled();
+  });
+
+  it('marks a customer conversation resolved through the repository transaction', async () => {
+    conversationRepository.markResolved.mockResolvedValue({
+      id: 'conversation-1',
+      status: 'RESOLVED',
+      resolvedByAI: true,
+    });
+
+    const result = await ConversationService.markResolvedForCustomer(
+      'conversation-1',
+      'customer-1',
+    );
+
+    expect(result).toMatchObject({ status: 'RESOLVED', resolvedByAI: true });
+    expect(conversationRepository.markResolved).toHaveBeenCalledWith(
+      'conversation-1',
+      'customer-1',
+    );
   });
 
   it('stores feedback for a resolved conversation', async () => {

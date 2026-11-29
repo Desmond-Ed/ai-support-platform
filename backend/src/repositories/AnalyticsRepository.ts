@@ -51,18 +51,17 @@ export const AnalyticsRepository = {
     `;
   },
 
-  async customerMessagesInRange(
-    from: Date,
-    toExclusive: Date,
-  ): Promise<Array<{ content: string }>> {
-    return prisma.message.findMany({
-      where: {
-        senderType: 'CUSTOMER',
-        createdAt: { gte: from, lt: toExclusive },
-      },
-      select: { content: true },
-      orderBy: { createdAt: 'desc' },
-      take: 5000,
-    });
+  async ticketsByStatus(): Promise<Array<{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; _count: { _all: number } }>> {
+    return prisma.ticket.groupBy({ by: ['status'], _count: { _all: true } }) as unknown as Promise<Array<{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; _count: { _all: number } }>>;
+  },
+
+  async topicDistribution(from: Date, toExclusive: Date): Promise<Array<{ topic: string | null; count: number }>> {
+    return prisma.$queryRaw<Array<{ topic: string | null; count: number }>>`
+      SELECT topic::text AS topic, COUNT(*)::int AS count
+      FROM conversations
+      WHERE "createdAt" >= ${from} AND "createdAt" < ${toExclusive}
+      GROUP BY topic
+      ORDER BY count DESC
+    `;
   },
 };

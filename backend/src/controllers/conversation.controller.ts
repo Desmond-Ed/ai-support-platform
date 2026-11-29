@@ -89,6 +89,21 @@ export const ConversationController = {
     res.status(201).json({ message: message.message });
   },
 
+  async markResolved(req: Request, res: Response): Promise<void> {
+    if (!req.user) {
+      throw new AppError('Not authenticated', 401);
+    }
+    if (typeof req.params.id !== 'string') {
+      throw new AppError('Conversation not found', 404);
+    }
+
+    const conversation = await ConversationService.markResolvedForCustomer(
+      req.params.id,
+      req.user.id,
+    );
+    res.status(200).json({ conversation });
+  },
+
   async submitFeedback(req: Request, res: Response): Promise<void> {
     if (!req.user) {
       throw new AppError('Not authenticated', 401);

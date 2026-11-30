@@ -48,3 +48,7 @@ coverage/
 playwright-report/
 test-results/
 .validation/
+ai-service/.coverage
+ai-service/coverage.json
+ai-service/coverage.branch.json
+ai-service/htmlcov/

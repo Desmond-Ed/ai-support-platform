@@ -45,7 +45,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-      - run: npm test
+      - run: npm run typecheck:seed
+      - run: npm run test:coverage
 
   backend-integration:
     name: Backend — database integration
@@ -97,7 +98,8 @@ jobs:
           cache-dependency-path: ai-service/requirements.txt
       - run: pip install -r requirements.txt
       - run: ruff check .
-      - run: python -m pytest -q
+      - name: Run tests with coverage thresholds (pytest.ini)
+        run: python -m pytest -q
       - name: Import check (app boots without syntax/import errors)
         env:
           DATABASE_URL: postgresql://user:pass@localhost:5432/db

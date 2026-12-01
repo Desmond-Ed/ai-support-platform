@@ -1,6 +1,13 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _settings_env_files(config_file: Path = Path(__file__)) -> tuple[Path, Path]:
+    ai_service_root = config_file.resolve().parents[2]
+    repo_root = ai_service_root.parent
+    return (repo_root / ".env", ai_service_root / ".env")
 
 
 class Settings(BaseSettings):
@@ -10,7 +17,7 @@ class Settings(BaseSettings):
     here is used strictly for the pgvector knowledge-base tables (Phase 7).
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_settings_env_files(), extra="ignore")
 
     ENV: str = "development"
     PORT: int = 8000

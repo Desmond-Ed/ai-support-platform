@@ -8,9 +8,11 @@ from evals.run import (
 )
 
 
-def test_groundedness_evaluation_passes_ci_set_and_writes_results():
-    result = run_evaluation()
+def test_groundedness_evaluation_passes_ci_set_and_writes_results(tmp_path):
+    output_path = tmp_path / "latest.json"
+    result = run_evaluation(output_path=output_path)
 
+    assert output_path.is_file()
     assert result["schema_version"] == 1
     assert result["category_counts"] == {
         "adversarial": 6,
@@ -38,6 +40,21 @@ def test_groundedness_evaluation_passes_ci_set_and_writes_results():
     }
     assert not failed_escalations, f"Unanswerable/adversarial cases failed: {failed_escalations}"
     assert all(case["status"] == "pass" for case in result["cases"])
+
+
+def test_rescoring_writes_a_new_file_and_preserves_the_raw_run(tmp_path):
+    from evals.run import rescore_result
+
+    source_path = tmp_path / "raw-live.json"
+    run_evaluation(output_path=source_path)
+    original_content = source_path.read_text(encoding="utf-8")
+    rescored_path = tmp_path / "rescored.json"
+
+    result = rescore_result(source_path, output_path=rescored_path)
+
+    assert source_path.read_text(encoding="utf-8") == original_content
+    assert rescored_path.is_file()
+    assert result["rescored_from"] == source_path.name
 
 
 def test_scorer_catches_each_poisoned_stub_fact():

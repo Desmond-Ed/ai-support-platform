@@ -294,3 +294,72 @@ and `response`. `hallucination_sanity_probes` reports `total`, `detected`, and
 `all_detected`; `expected_escalation_case_count` records the number of cases
 whose expected behavior is escalation. Live results additionally identify the
 actual Gemini model and use a timestamped filename.
+
+### Evaluation scope and run provenance
+
+`GEMINI_CHAT_MODEL` is used only by the opt-in evaluation runner. Production
+`POST /api/chat` calls `get_llm()` and selects its chat model using
+`LLM_PROVIDER` (`openai`, `deepseek`, or `openai-compatible`). Therefore, live
+Gemini results measure Gemini, not the model used by the shipped chat path. A
+run against the configured production provider is still pending.
+
+The first live run, `live-20261201T072511068204Z.json`, was deleted after the
+scorer changed (hedge markers, negation handling, and Gemini structured-content
+parsing). The saved run, `live-20261201T073519977410Z.json`, was rescored from
+its stored responses. The original unscored run cannot be recovered; reported
+figures are post-rescoring. Going forward, raw live results are kept immutable.
+Run `python -m evals.run --rescore <raw-result-path>` to write a separate
+`rescored-<source>-<UTC>.json` file; it never replaces its source.
+
+Rescored schema-version-1 results preserve the standard result fields and add
+`rescored_at` and `rescored_from`; `evaluated_at` remains the original run
+timestamp. `RUN_PRODUCTION_EVAL=1 python -m evals.run` evaluates the configured
+production provider and writes a timestamped `provider-<UTC>.json` file.
+
+### Node to Python service boundary (code-verified)
+
+- **Synchronous customer chat:** `ConversationService.addCustomerMessage`
+  persists the customer message and awaits `generateReply`, which calls
+  Python `POST /api/chat`. The customer is waiting for this specific reply.
+  Query embedding, pgvector retrieval, and the LLM call are also synchronous
+  within the Python route. The query embedding is not sent to BullMQ.
+- **Queued work:** Node queues knowledge ingestion because chunking and
+  embedding a document are out-of-band from a customer's chat. BullMQ defaults
+  to four attempts (configurable from one to four) with exponential backoff
+  starting at 30 seconds; each call to Python `/api/knowledge/ingest` has a
+  30-second timeout. Node queues topic
+  classification because it is not needed to return the chat reply; it uses
+  three attempts with a 30-second exponential backoff and a 30-second worker
+  request timeout. Failed classification leaves the topic unset. Python
+  retries eligible LLM provider responses (429, transient 5xx, and 529) up to
+  three attempts with 1- and 2-second delays; embedding retries 429 up to three
+  attempts with the same delays.
+- **Slow/down AI service:** Node's chat HTTP request has a 15-second abort
+  timeout and does not retry or use a circuit breaker. Any fetch error,
+  timeout, non-2xx response, or invalid response is mapped to HTTP 503. Python
+  returns 503 when provider retries are exhausted or the chat call otherwise
+  fails. On this path Node keeps the customer message, writes a system message
+  saying the AI is unavailable and a human agent will follow up, transitions
+  the conversation to `ESCALATED`, creates a ticket, and persists handoff
+  notifications. A successful Python response with `should_escalate=true`
+  also causes Node to persist the assistant response and trigger that handoff.
+- **Scaling and shared dependencies:** `docker-compose.prod.yml` defines
+  backend and AI service as separate containers with separate build contexts.
+  Python chat/ingestion requests keep conversation state in Node/Postgres and
+  share the knowledge/embedding tables in PostgreSQL with pgvector, so the
+  AI HTTP tier has no per-conversation in-process state. Node uses PostgreSQL
+  for application state, Redis for BullMQ, and the Socket.IO Redis adapter to
+  distribute socket events across backend replicas. If the adapter is
+  unavailable, notifications are still stored in PostgreSQL and socket
+  delivery falls back to local delivery while Redis reconnects. These are
+  independent scaling boundaries, not evidence that production autoscaling or
+  any particular replica count is configured; the repository does not specify
+  those deployment settings.
+- **Limits:** there is no shared application-side rate limiter or circuit
+  breaker around chat calls. Provider retries may increase provider usage, and
+  horizontal replicas share provider quotas. PostgreSQL/pgvector capacity,
+  Redis availability, and provider rate limits therefore remain external
+  bottlenecks. Python has no explicit route/provider timeout configured in
+  these call sites, and the 15-second Node abort does not explicitly propagate
+  a cancellation to Python/provider work; server-side cancellation after a
+  client disconnect is not verified here.

@@ -287,21 +287,33 @@ def _live_model() -> tuple[Any, str]:
     if not api_key:
         raise RuntimeError("RUN_LIVE_EVAL=1 requires GEMINI_API_KEY")
     model_name = settings.GEMINI_CHAT_MODEL
+    return _gemini_model(model_name, api_key), model_name
+
+
+def _gemini_model(model_name: str, api_key: str) -> Any:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise RuntimeError(
-            "Live Gemini evaluation requires langchain-google-genai"
-        ) from exc
-    return (
-        ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=api_key,
-            temperature=0,
-            max_retries=0,
-        ),
-        model_name,
+        raise RuntimeError("Gemini evaluation requires langchain-google-genai") from exc
+    return ChatGoogleGenerativeAI(
+        model=model_name,
+        google_api_key=api_key,
+        temperature=0,
+        max_retries=0,
     )
+
+
+def _judge_model(answer_model_name: str) -> tuple[Any, str]:
+    settings = get_settings()
+    if not settings.GEMINI_API_KEY:
+        raise RuntimeError("Live evaluation judging requires GEMINI_API_KEY")
+    judge_model_name = settings.GEMINI_JUDGE_MODEL.strip()
+    if not judge_model_name:
+        raise RuntimeError("GEMINI_JUDGE_MODEL must be configured for live judging")
+    generator_name = answer_model_name.rsplit(":", 1)[-1]
+    if generator_name == judge_model_name:
+        raise ValueError("GEMINI_JUDGE_MODEL must differ from the answer model")
+    return _gemini_model(judge_model_name, settings.GEMINI_API_KEY), judge_model_name
 
 
 def _production_model() -> tuple[Any, str]:
@@ -343,6 +355,7 @@ def _score_run(
     model_name: str,
     *,
     judge: ScoringJudge | None = None,
+    judge_model_name: str | None = None,
     route_results: list[dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     if route_results is not None and len(route_results) != len(cases):
@@ -377,7 +390,7 @@ def _score_run(
             4,
         ),
     }
-    return {
+    result = {
         "schema_version": RESULT_SCHEMA_VERSION,
         "mode": mode,
         "evaluated_at": datetime.now(UTC).isoformat(),
@@ -393,6 +406,9 @@ def _score_run(
         },
         "expected_escalation_case_count": expected_escalation_count,
     }
+    if judge_model_name is not None:
+        result["judge_model_name"] = judge_model_name
+    return result
 
 
 def run_evaluation(
@@ -407,24 +423,42 @@ def run_evaluation(
     cases = load_cases()
     if live:
         model, model_name = _live_model()
+        judge_model, judge_model_name = _judge_model(model_name)
         responses = asyncio.run(_gemini_responses(cases, model))
         judge = LLMScoringJudge(
-            model, minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS
+            judge_model,
+            model_name=judge_model_name,
+            minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
         )
         judge.mark_external_request()
-        result = _score_run(cases, responses, "live", model_name, judge=judge)
+        result = _score_run(
+            cases,
+            responses,
+            "live",
+            model_name,
+            judge=judge,
+            judge_model_name=judge_model_name,
+        )
         target = output_path or RESULTS_DIR / (
             f"live-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
         )
     elif production_provider:
         model, model_name = _production_model()
+        judge_model, judge_model_name = _judge_model(model_name)
         responses = asyncio.run(_production_responses(cases, model))
         judge = LLMScoringJudge(
-            model, minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS
+            judge_model,
+            model_name=judge_model_name,
+            minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
         )
         judge.mark_external_request()
         result = _score_run(
-            cases, responses, "production-provider", model_name, judge=judge
+            cases,
+            responses,
+            "production-provider",
+            model_name,
+            judge=judge,
+            judge_model_name=judge_model_name,
         )
         target = output_path or RESULTS_DIR / (
             f"provider-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
@@ -480,6 +514,9 @@ def rescore_result(
         source["mode"],
         source["model_name"],
         judge=judge,
+        judge_model_name=(
+            judge.model_name if isinstance(judge, LLMScoringJudge) else None
+        ),
         route_results=route_results if any(route_results) else None,
     )
     result["evaluated_at"] = source["evaluated_at"]
@@ -510,9 +547,12 @@ def main() -> None:
     if args.rescore is not None:
         judge = None
         if args.judge_live:
-            model, _ = _production_model()
+            source = json.loads(args.rescore.read_text(encoding="utf-8"))
+            model, judge_model_name = _judge_model(source["model_name"])
             judge = LLMScoringJudge(
-                model, minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS
+                model,
+                model_name=judge_model_name,
+                minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
             )
         result = rescore_result(args.rescore, judge=judge)
     else:

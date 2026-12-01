@@ -20,10 +20,12 @@ class LLMScoringJudge:
         self,
         model: Any,
         *,
+        model_name: str | None = None,
         before_call: Callable[[], None] | None = None,
         minimum_interval_seconds: float = 0,
     ) -> None:
         self.model = model
+        self.model_name = model_name
         self.before_call = before_call
         self.minimum_interval_seconds = minimum_interval_seconds
         self._last_request_at: float | None = None

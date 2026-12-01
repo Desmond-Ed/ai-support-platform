@@ -285,6 +285,7 @@ services.
 | `OPENAI_API_KEY` | conditional | Required when chat or embeddings use OpenAI. |
 | `LLM_PROVIDER` | yes | `gemini`, `openai`, `deepseek`, or `openai-compatible`. |
 | `GEMINI_CHAT_MODEL` | no | Defaults to `gemini-3.5-flash-lite`; used when `LLM_PROVIDER=gemini`. |
+| `GEMINI_JUDGE_MODEL` | no | Evaluation-only; defaults to `gemini-3.1-flash-lite` and must differ from the answer model. |
 | `GEMINI_API_KEY` | Gemini | Required when Gemini chat or Gemini embeddings are used. |
 | `DEEPSEEK_API_KEY` | DeepSeek | Required when `LLM_PROVIDER=deepseek`. |
 | `DEEPSEEK_BASE_URL` | no | Defaults to `https://api.deepseek.com`. |

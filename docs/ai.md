@@ -42,6 +42,9 @@ a possible follow-up.
   (`gemini-3.5-flash-lite` by default). This is the selected chat provider for
   the next deployment; the deployed service still needs its environment
   configured to use it.
+- `GEMINI_JUDGE_MODEL` is evaluation-only and defaults to
+  `gemini-3.1-flash-lite`. Live scoring verifies it differs from the answer
+  model before making calls; production `/api/chat` does not use this setting.
 - `LLM_PROVIDER=openai` uses `OPENAI_API_KEY` and the existing `gpt-4o-mini`
   default. `OPENAI_BASE_URL` remains available for deterministic test fixtures.
 - `LLM_PROVIDER=deepseek` uses `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`
@@ -289,8 +292,8 @@ provider quota and are not part of CI.
   `evaluate_grounding`. The hallucination metric is still the explicit
   forbidden-fact/numeric/date/price check described above; this evaluator does
   not claim to prove that every free-form answer claim is entailed. Live judge
-  calls use the selected live model and consume provider quota, but occur only
-  for normalized-match misses.
+  calls use `GEMINI_JUDGE_MODEL`, which must differ from the answer model, and
+  consume provider quota only for normalized-match misses.
 - Rescoring re-runs the scorer against the current fixed fixtures; it does not
   preserve prior route-level grounding flags. Compare a rescore with its source
   only when both used the same context and scoring path.
@@ -318,6 +321,7 @@ and `response`. `hallucination_sanity_probes` reports `total`, `detected`, and
 `all_detected`; `expected_escalation_case_count` records the number of cases
 whose expected behavior is escalation. Live results additionally identify the
 actual Gemini model and use a timestamped filename.
+`judge_model_name` is present when a live judge was used.
 For an API-route run, `grounded`, `confidence`, and `should_escalate` are the
 values returned by `/api/chat`; direct runner and stub modes use the same
 grounding evaluator locally.
@@ -334,6 +338,8 @@ necessarily the provider currently configured in the deployed service. Gemini
 is the selected provider for the next deployment and the code default, but the
 deployed service environment still needs to be switched and verified. A run
 against that deployed configuration is pending.
+Live evaluation uses `GEMINI_JUDGE_MODEL` as a separate evaluator; the
+production chat route does not call the evaluation judge.
 
 The first live run, `live-20261201T072511068204Z.json`, was deleted after the
 scorer changed (hedge markers, negation handling, and Gemini structured-content

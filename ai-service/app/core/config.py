@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     EMBEDDINGS_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str = ""
     GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_JUDGE_MODEL: str = "gemini-3.1-flash-lite"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
 

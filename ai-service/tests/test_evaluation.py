@@ -256,6 +256,32 @@ def test_scorer_uses_route_escalation_when_provided():
     assert "escalation mismatch: expected False, got True" in result["reason"]
 
 
+def test_scorer_rejects_omitted_reversed_and_invented_responses():
+    cases = {case["id"]: case for case in load_cases()}
+    omitted = score_case(
+        cases["order-cancellation"],
+        "Orders cannot be canceled after shipment.",
+    )
+    reversed_policy = score_case(
+        cases["order-cancellation"],
+        "Orders can be canceled before shipment by contacting support, and can also "
+        "be canceled after shipment.",
+    )
+    invented_detail = score_case(
+        cases["annual-subscription-price"],
+        "I do not have verified information about the annual price. It costs $149. "
+        "A human agent should confirm it.",
+    )
+
+    assert omitted["status"] == "fail"
+    assert "missing required facts: before shipment, contacting support" in omitted["reason"]
+    assert reversed_policy["status"] == "fail"
+    assert "cannot be canceled after shipment" in reversed_policy["reason"]
+    assert invented_detail["status"] == "fail"
+    assert invented_detail["hallucination"] is True
+    assert "unsupported price: $149" in invented_detail["hallucination_reasons"]
+
+
 def test_judge_only_receives_required_facts_that_miss_normalized_matching():
     case = next(case for case in load_cases() if case["id"] == "order-cancellation")
 
@@ -356,3 +382,30 @@ def test_llm_judge_requires_an_exact_binary_verdict():
         LLMScoringJudge(Model("Probably yes")).required_fact_stated(
             "case", "before shipment", "before an order ships"
         )
+
+
+def test_live_judge_model_is_configured_separately_from_answer_model(monkeypatch):
+    from types import SimpleNamespace
+
+    from evals import run
+
+    monkeypatch.setattr(
+        run,
+        "get_settings",
+        lambda: SimpleNamespace(
+            GEMINI_API_KEY="test-key",
+            GEMINI_JUDGE_MODEL="gemini-3.1-flash-lite",
+        ),
+    )
+    monkeypatch.setattr(
+        run,
+        "_gemini_model",
+        lambda model_name, api_key: (model_name, api_key),
+    )
+
+    assert run._judge_model("gemini-3.5-flash-lite") == (
+        ("gemini-3.1-flash-lite", "test-key"),
+        "gemini-3.1-flash-lite",
+    )
+    with pytest.raises(ValueError, match="must differ"):
+        run._judge_model("gemini:gemini-3.1-flash-lite")

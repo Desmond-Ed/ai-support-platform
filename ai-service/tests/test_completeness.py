@@ -62,3 +62,18 @@ def test_fallback_behavior_on_six_cases_outside_the_main_eval_set(case):
         assert case["context"] in result
     else:
         assert result == case["response"]
+
+
+def test_unlisted_uncertainty_phrasing_is_a_documented_limit():
+    question = "Can I cancel my order before it ships?"
+    contexts = [{"content": "Orders can be canceled before shipment by contacting support."}]
+    response = "I can't say for sure whether that applies."
+
+    result = append_uncovered_relevant_sentences(question, contexts, response)
+
+    # Current behavior: "can't say for sure" is not one of the recognized
+    # uncertainty markers, so the fallback treats this as a missing detail and
+    # appends the policy sentence. Documented limit: broaden the uncertainty
+    # marker set if this phrasing should suppress the append.
+    assert result != response
+    assert contexts[0]["content"] in result

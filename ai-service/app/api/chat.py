@@ -6,7 +6,6 @@ from app.llm.client import LLMUnavailableError, get_llm, invoke_with_retry
 from app.llm.content import response_text
 from app.models.chat import ChatRequest, ChatResponse
 from app.observability.metrics import usage_and_cost
-from app.rag.completeness import append_uncovered_relevant_sentences
 from app.rag.safety import split_contexts, wrap_contexts
 from app.retrieval.service import retrieve_context
 
@@ -61,7 +60,6 @@ async def chat(request: ChatRequest) -> ChatResponse:
     except Exception as exc:
         raise HTTPException(status_code=503, detail="AI service unavailable") from exc
 
-    content = append_uncovered_relevant_sentences(request.message, contexts, content)
     usage = usage_and_cost(
         response,
         get_settings().LLM_INPUT_COST_PER_MILLION,

@@ -359,19 +359,6 @@ Rescored schema-version-1 results preserve the standard result fields and add
 timestamp. `RUN_PRODUCTION_EVAL=1 python -m evals.run` evaluates the configured
 production provider and writes a timestamped `provider-<UTC>.json` file.
 
-### Retrieved-answer completeness
-
-After `/api/chat` generates text, it compares that response with complete
-sentences from the retrieved contexts that passed `split_contexts`. Any such
-sentence with at least two normalized content-token overlaps with the user's
-question that is not already covered by the response is appended before
-grounding/escalation evaluation. This preserves relevant policy conditions and
-next steps when generation omits them; the order-cancellation regression checks
-that both the pre-shipment/contact-support rule and the post-shipment rule reach
-the customer. This is a deterministic completeness fallback, not a claim-level
-entailment proof. It depends on the existing regex quarantine, which can miss
-paraphrased injections; the filter remains a speed bump, not a guarantee.
-
 ### Node to Python service boundary (code-verified)
 
 - **Synchronous customer chat:** `ConversationService.addCustomerMessage`

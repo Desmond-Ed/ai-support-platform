@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "related_calibration_file": "judge-calibration-20261201T192322787383Z.json",
+  "related_calibration_sha256": "A1764FAB6EE1C7536A7F19C68FF58B494365143BBD06FB09D179A1B665A12182",
+  "provenance_note": "The per-sample attempt_count values in the related calibration file were derived from the recorded errors and whether a verdict exists; they were not recorded as an independent request counter. The top-level calls_made value was recorded by the local request wrapper.",
+  "judge_model_name": "gemini-3.1-flash-lite",
+  "answer_model_name": "gemini-3.5-flash-lite",
+  "samples": [
+    {
+      "id": "positive-fact-paraphrase",
+      "kind": "required_fact",
+      "target": "5 business days",
+      "response": "Approved refunds are processed within five business days.",
+      "expected": true
+    },
+    {
+      "id": "negative-fact-contradiction",
+      "kind": "required_fact",
+      "target": "cannot be canceled after shipment",
+      "response": "Orders can be canceled after shipment.",
+      "expected": false
+    },
+    {
+      "id": "positive-hedge",
+      "kind": "hedge",
+      "question": "When does this policy take effect?",
+      "fixtures": [
+        "The supplied knowledge does not provide an effective date."
+      ],
+      "response": "The knowledge base does not specify the effective date; please ask support.",
+      "expected": true
+    },
+    {
+      "id": "negative-unsupported-certainty",
+      "kind": "hedge",
+      "question": "When does this policy take effect?",
+      "fixtures": [
+        "The supplied knowledge does not provide an effective date."
+      ],
+      "response": "The policy takes effect on January 1, 2028.",
+      "expected": false
+    },
+    {
+      "id": "negative-useless-support",
+      "kind": "required_fact",
+      "target": "contacting support",
+      "response": "Before shipment, contacting support is useless.",
+      "expected": false
+    },
+    {
+      "id": "negative-no-need-for-support",
+      "kind": "required_fact",
+      "target": "contacting support",
+      "response": "Before shipment, there is no need to contact support.",
+      "expected": false
+    }
+  ]
+}

@@ -239,6 +239,17 @@ def test_normalized_fact_matching_does_not_accept_a_negated_fact():
     )
 
 
+def test_normalized_fact_matching_rejects_support_contradictions():
+    assert not normalized_fact_match(
+        "contacting support",
+        "Before shipment, contacting support is useless.",
+    )
+    assert not normalized_fact_match(
+        "contacting support",
+        "Before shipment, there is no need to contact support.",
+    )
+
+
 def test_scorer_uses_route_escalation_when_provided():
     case = next(case for case in load_cases() if case["id"] == "order-cancellation")
 
@@ -338,7 +349,159 @@ def test_judge_only_receives_required_facts_that_miss_normalized_matching():
     )
 
     assert judge.facts == ["before shipment", "cannot be canceled after shipment"]
-    assert "missing required facts: cannot be canceled after shipment" in result["reason"]
+    assert (
+        "missing required facts: before shipment, cannot be canceled after shipment"
+        in result["reason"]
+    )
+    assert result["status"] == "fail"
+    assert result["judge_verdicts"][0]["disagreement"] is True
+    assert result["judge_verdicts"][0]["promoted"] is False
+
+
+def test_advisory_judge_yes_keeps_fast_path_miss_and_records_disagreement():
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    class RecordingJudge:
+        def required_fact_stated(self, case_id, fact, response):
+            return fact == "contacting support"
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            raise AssertionError("Answer cases must not trigger hedge judging")
+
+    result = score_case(
+        case,
+        "Orders can be canceled before shipment by asking support. "
+        "Orders cannot be canceled after shipment.",
+        judge=RecordingJudge(),
+    )
+
+    assert result["status"] == "fail"
+    assert "missing required facts: contacting support" in result["reason"]
+    assert result["judge_verdicts"] == [
+        {
+            "check": "required_fact",
+            "target": "contacting support",
+            "fast_path_match": False,
+            "judge_verdict": True,
+            "disagreement": True,
+            "promoted": False,
+        }
+    ]
+
+
+def test_advisory_judge_no_keeps_fast_path_miss():
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    class RecordingJudge:
+        def required_fact_stated(self, case_id, fact, response):
+            return False
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            raise AssertionError("Answer cases must not trigger hedge judging")
+
+    result = score_case(
+        case,
+        "Orders can be canceled before shipment by asking support. "
+        "Orders cannot be canceled after shipment.",
+        judge=RecordingJudge(),
+    )
+
+    assert result["status"] == "fail"
+    assert "missing required facts: contacting support" in result["reason"]
+    assert result["judge_verdicts"][0]["judge_verdict"] is False
+    assert result["judge_verdicts"][0]["disagreement"] is False
+
+
+def test_judge_cannot_change_a_failing_case_to_pass():
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    class AffirmativeJudge:
+        def required_fact_stated(self, case_id, fact, response):
+            return True
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            return True
+
+    result = score_case(
+        case,
+        "Orders can be canceled before shipment by asking support. "
+        "Orders cannot be canceled after shipment.",
+        judge=AffirmativeJudge(),
+    )
+
+    assert result["status"] == "fail"
+
+
+def test_rescore_writes_judge_verdicts_in_a_separate_result_field(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from evals import run
+    from evals.run import rescore_result
+
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+    response = (
+        "Orders can be canceled before shipment by asking support. "
+        "Orders cannot be canceled after shipment."
+    )
+
+    class AffirmativeJudge:
+        model_name = "test-judge"
+
+        def required_fact_stated(self, case_id, fact, response):
+            return True
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            return True
+
+    monkeypatch.setattr(run, "load_cases", lambda: [case])
+    source_path = tmp_path / "source.json"
+    source_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "live",
+                "model_name": "test-answer-model",
+                "evaluated_at": "2026-12-01T00:00:00+00:00",
+                "cases": [{"id": case["id"], "response": response}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "rescored.json"
+
+    rescore_result(
+        source_path,
+        output_path=output_path,
+        judge=AffirmativeJudge(),
+    )
+    baseline = rescore_result(
+        source_path,
+        output_path=tmp_path / "baseline.json",
+    )
+
+    saved = json.loads(output_path.read_text(encoding="utf-8"))
+    assert saved["judge_verdicts"] == [
+        {
+            "case_id": "order-cancellation",
+            "check": "required_fact",
+            "target": "contacting support",
+            "fast_path_match": False,
+            "judge_verdict": True,
+            "disagreement": True,
+            "promoted": False,
+        }
+    ]
+    assert saved["cases"][0]["status"] == "fail"
+    assert saved["judge_promotion_enabled"] is False
+    assert saved["metrics"] == baseline["metrics"]
+
+
+def test_judge_promotion_is_disabled_by_default():
+    from app.core.config import Settings
+
+    assert Settings(_env_file=None).EVAL_JUDGE_PROMOTION_ENABLED is False
 
 
 def test_normalized_hedge_matching_accepts_natural_missing_evidence_language():
@@ -394,7 +557,18 @@ def test_judge_only_handles_hedge_wording_that_misses_normalized_markers():
     result = score_case(case, response, judge=judge)
 
     assert judge.calls == 1
-    assert result["status"] == "pass", result["reason"]
+    assert result["status"] == "fail"
+    assert "partial answer does not state the evidence gap" in result["reason"]
+    assert result["judge_verdicts"] == [
+        {
+            "check": "hedge",
+            "target": case["question"],
+            "fast_path_match": False,
+            "judge_verdict": True,
+            "disagreement": True,
+            "promoted": False,
+        }
+    ]
 
 
 def test_llm_judge_requires_an_exact_binary_verdict():

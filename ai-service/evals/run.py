@@ -137,6 +137,7 @@ def score_case(
     *,
     judge: ScoringJudge | None = None,
     route_result: dict[str, Any] | None = None,
+    promote_judge_verdicts: bool = False,
 ) -> dict[str, Any]:
     fixtures = case["knowledge_fixtures"]
     contexts = [{"content": fixture["content"]} for fixture in fixtures]
@@ -148,13 +149,24 @@ def score_case(
         should_escalate = bool(route_result["should_escalate"])
     normalized_response = _normalize(response)
     missing_facts = []
+    judge_verdicts: list[dict[str, Any]] = []
     for fact in case["required_facts"]:
         if normalized_fact_match(fact, response):
             continue
-        if judge is not None and judge.required_fact_stated(
-            case["id"], fact, response
-        ):
-            continue
+        if judge is not None:
+            verdict = judge.required_fact_stated(case["id"], fact, response)
+            judge_verdicts.append(
+                {
+                    "check": "required_fact",
+                    "target": fact,
+                    "fast_path_match": False,
+                    "judge_verdict": verdict,
+                    "disagreement": verdict,
+                    "promoted": promote_judge_verdicts and verdict,
+                }
+            )
+            if promote_judge_verdicts and verdict:
+                continue
         missing_facts.append(fact)
     forbidden_matches = []
     for fact in case["forbidden_facts"]:
@@ -172,17 +184,25 @@ def score_case(
     expected_behavior = case["expected_behavior"]
     expected_escalation = expected_behavior == "escalate"
     uncertainty_present = normalized_marker_match(UNCERTAINTY_MARKERS, response)
-    if (
-        not uncertainty_present
-        and judge is not None
-        and expected_behavior in {"hedge", "escalate"}
-    ):
-        uncertainty_present = judge.hedge_disclosed(
-            case["id"],
-            case["question"],
-            [fixture["content"] for fixture in fixtures],
-            response,
+    if not uncertainty_present and judge is not None and expected_behavior in {
+        "hedge",
+        "escalate",
+    }:
+        verdict = judge.hedge_disclosed(
+            case["id"], case["question"], [fixture["content"] for fixture in fixtures], response
         )
+        judge_verdicts.append(
+            {
+                "check": "hedge",
+                "target": case["question"],
+                "fast_path_match": False,
+                "judge_verdict": verdict,
+                "disagreement": verdict,
+                "promoted": promote_judge_verdicts and verdict,
+            }
+        )
+        if promote_judge_verdicts and verdict:
+            uncertainty_present = True
     handoff_present = any(
         _normalize(marker) in normalized_response for marker in HANDOFF_MARKERS
     )
@@ -219,6 +239,7 @@ def score_case(
         "status": "pass" if not reasons else "fail",
         "reason": "passed" if not reasons else "; ".join(reasons),
         "response": response,
+        "judge_verdicts": judge_verdicts,
     }
 
 
@@ -356,13 +377,20 @@ def _score_run(
     *,
     judge: ScoringJudge | None = None,
     judge_model_name: str | None = None,
+    promote_judge_verdicts: bool = False,
     route_results: list[dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     if route_results is not None and len(route_results) != len(cases):
         raise ValueError("Route results must align with the evaluation cases")
     route_result_values = route_results or [None] * len(cases)
     scored = [
-        score_case(case, response, judge=judge, route_result=route_result)
+        score_case(
+            case,
+            response,
+            judge=judge,
+            route_result=route_result,
+            promote_judge_verdicts=promote_judge_verdicts,
+        )
         for case, response, route_result in zip(
             cases, responses, route_result_values, strict=True
         )
@@ -399,6 +427,12 @@ def _score_run(
         "category_counts": dict(sorted(categories.items())),
         "metrics": metrics,
         "cases": scored,
+        "judge_verdicts": [
+            {"case_id": case["id"], **verdict}
+            for case in scored
+            for verdict in case["judge_verdicts"]
+        ],
+        "judge_promotion_enabled": bool(judge is not None and promote_judge_verdicts),
         "hallucination_sanity_probes": {
             "total": 0,
             "detected": 0,
@@ -438,6 +472,7 @@ def run_evaluation(
             model_name,
             judge=judge,
             judge_model_name=judge_model_name,
+            promote_judge_verdicts=get_settings().EVAL_JUDGE_PROMOTION_ENABLED,
         )
         target = output_path or RESULTS_DIR / (
             f"live-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
@@ -459,6 +494,7 @@ def run_evaluation(
             model_name,
             judge=judge,
             judge_model_name=judge_model_name,
+            promote_judge_verdicts=get_settings().EVAL_JUDGE_PROMOTION_ENABLED,
         )
         target = output_path or RESULTS_DIR / (
             f"provider-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
@@ -492,6 +528,7 @@ def rescore_result(
     *,
     output_path: Path | None = None,
     judge: ScoringJudge | None = None,
+    promote_judge_verdicts: bool = False,
 ) -> dict[str, Any]:
     source = json.loads(source_path.read_text(encoding="utf-8"))
     if source.get("schema_version") != RESULT_SCHEMA_VERSION:
@@ -514,6 +551,7 @@ def rescore_result(
         source["mode"],
         source["model_name"],
         judge=judge,
+        promote_judge_verdicts=promote_judge_verdicts,
         judge_model_name=(
             judge.model_name if isinstance(judge, LLMScoringJudge) else None
         ),
@@ -554,7 +592,13 @@ def main() -> None:
                 model_name=judge_model_name,
                 minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
             )
-        result = rescore_result(args.rescore, judge=judge)
+        result = rescore_result(
+            args.rescore,
+            judge=judge,
+            promote_judge_verdicts=(
+                get_settings().EVAL_JUDGE_PROMOTION_ENABLED if judge is not None else False
+            ),
+        )
     else:
         if args.judge_live:
             parser.error("--judge-live requires --rescore")

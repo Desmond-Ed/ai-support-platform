@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_JUDGE_MODEL: str = "gemini-3.1-flash-lite"
+    EVAL_JUDGE_PROMOTION_ENABLED: bool = False
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
 

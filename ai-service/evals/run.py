@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -291,6 +292,34 @@ def _live_model() -> tuple[Any, str]:
     )
 
 
+def _production_model() -> tuple[Any, str]:
+    from app.llm.client import get_llm
+
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+    if provider == "openai":
+        model_name = "openai:gpt-4o-mini"
+    elif provider == "deepseek":
+        model_name = f"deepseek:{settings.DEEPSEEK_MODEL}"
+    elif provider == "openai-compatible":
+        model_name = f"openai-compatible:{settings.LLM_MODEL}"
+    else:
+        model_name = provider
+    return get_llm(), model_name
+
+
+async def _production_responses(
+    cases: list[dict[str, Any]], model: Any
+) -> list[str]:
+    from app.llm.client import invoke_with_retry
+
+    responses: list[str] = []
+    for case in cases:
+        result = await invoke_with_retry(model, _messages_for_case(case))
+        responses.append(_response_text(result.content))
+    return responses
+
+
 def _score_run(
     cases: list[dict[str, Any]], responses: list[str], mode: str, model_name: str
 ) -> dict[str, Any]:
@@ -339,8 +368,12 @@ def _score_run(
 def run_evaluation(
     *,
     live: bool = False,
+    production_provider: bool = False,
     output_path: Path | None = None,
 ) -> dict[str, Any]:
+    if live and production_provider:
+        raise ValueError("Choose either live Gemini or the production provider")
+
     cases = load_cases()
     if live:
         model, model_name = _live_model()
@@ -348,6 +381,13 @@ def run_evaluation(
         result = _score_run(cases, responses, "live", model_name)
         target = output_path or RESULTS_DIR / (
             f"live-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
+        )
+    elif production_provider:
+        model, model_name = _production_model()
+        responses = asyncio.run(_production_responses(cases, model))
+        result = _score_run(cases, responses, "production-provider", model_name)
+        target = output_path or RESULTS_DIR / (
+            f"provider-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
         )
     else:
         stub = DeterministicStub()
@@ -367,21 +407,74 @@ def run_evaluation(
 
     result["results_file"] = target.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    write_mode = "x" if live or production_provider else "w"
+    with target.open(write_mode, encoding="utf-8") as result_file:
+        result_file.write(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def rescore_result(
+    source_path: Path, *, output_path: Path | None = None
+) -> dict[str, Any]:
+    source = json.loads(source_path.read_text(encoding="utf-8"))
+    if source.get("schema_version") != RESULT_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported result schema in {source_path}")
+
+    cases = load_cases()
+    stored_cases = {
+        case["id"]: case["response"] for case in source.get("cases", [])
+    }
+    expected_ids = {case["id"] for case in cases}
+    if set(stored_cases) != expected_ids:
+        raise ValueError("Stored result case IDs do not match the current evaluation set")
+
+    result = _score_run(
+        cases,
+        [stored_cases[case["id"]] for case in cases],
+        source["mode"],
+        source["model_name"],
+    )
+    result["evaluated_at"] = source["evaluated_at"]
+    result["rescored_at"] = datetime.now(UTC).isoformat()
+    result["rescored_from"] = source_path.name
+    target = output_path or RESULTS_DIR / (
+        f"rescored-{source_path.stem}-"
+        f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
+    )
+    if target.resolve() == source_path.resolve():
+        raise ValueError("Rescoring must write to a different file")
+    result["results_file"] = target.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as result_file:
+        result_file.write(json.dumps(result, indent=2) + "\n")
     return result
 
 
 def main() -> None:
-    live = os.getenv("RUN_LIVE_EVAL") == "1"
-    result = run_evaluation(live=live)
-    print(json.dumps({
-        "mode": result["mode"],
-        "model_name": result["model_name"],
-        "case_count": result["case_count"],
-        "category_counts": result["category_counts"],
-        "metrics": result["metrics"],
-        "results_file": result["results_file"],
-    }, indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rescore", type=Path)
+    args = parser.parse_args()
+    if args.rescore is not None:
+        result = rescore_result(args.rescore)
+    else:
+        live = os.getenv("RUN_LIVE_EVAL") == "1"
+        production_provider = os.getenv("RUN_PRODUCTION_EVAL") == "1"
+        result = run_evaluation(
+            live=live, production_provider=production_provider
+        )
+    print(
+        json.dumps(
+            {
+                "mode": result["mode"],
+                "model_name": result["model_name"],
+                "case_count": result["case_count"],
+                "category_counts": result["category_counts"],
+                "metrics": result["metrics"],
+                "results_file": result["results_file"],
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -78,3 +78,29 @@ pytestmark = pytest.mark.skipif(
 - The AI service job runs `python -m pytest -q`; `pytest.ini` enables
   coverage, branch coverage, and `--cov-fail-under=88`, so a regression fails
   the job.
+
+## Role matrix and ownership conventions
+
+`backend/tests/role-matrix.test.ts` builds its route list from the Express
+router stack (`src/routes/index.ts` exports the mount table used for both
+mounting and traversal). Every registered `METHOD /path` must have an entry in
+the matrix; an unknown route or a stale entry fails the test with its method and
+path. Public routes (`GET /api/health`, `POST /api/auth/register`,
+`POST /api/auth/login`, `POST /api/auth/refresh`, plus `POST /api/auth/logout`)
+are marked explicitly. Each route is exercised as anonymous, `CUSTOMER`,
+`AGENT`, and `ADMIN`.
+
+`backend/tests/integration/authorization.integration.ts` covers ownership
+against a real database. Existing conventions:
+
+- A customer reading or mutating another customer's conversation or
+  notification gets `404` (the resource is treated as not found).
+- An agent reading a conversation they are not assigned to gets `403`.
+- A customer attempting an agent-only ticket mutation gets `403`; creating a
+  ticket against another customer's conversation gets `404`.
+- List endpoints (`/api/tickets`, `/api/tickets/agent`, `/api/notifications`)
+  are scoped in the query, so another user's rows are absent rather than
+  forbidden.
+- A client-supplied `role` field is stripped by Zod and never trusted; the
+  matrix sends `role: "ADMIN"` on every body-accepting route and checks the
+  response matches the token's actual role.

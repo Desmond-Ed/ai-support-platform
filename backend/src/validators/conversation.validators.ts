@@ -8,7 +8,7 @@ export const createAgentMessageSchema = z.object({
   content: z.string().trim().min(1, 'Message cannot be empty').max(10_000),
 });
 
-export const markResolvedSchema = z.object({}).strict();
+export const markResolvedSchema = z.object({});
 
 export const createFeedbackSchema = z.object({
   rating: z.number().int().min(1, 'Rating must be between 1 and 5').max(5, 'Rating must be between 1 and 5'),

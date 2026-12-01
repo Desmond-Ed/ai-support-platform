@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""
     REDIS_URL: str = ""
 
-    # LLM provider — supported: "openai", "deepseek"
-    LLM_PROVIDER: str = "openai"  # openai | deepseek | openai-compatible
+    # LLM provider — supported: "gemini", "openai", "deepseek", "openai-compatible"
+    LLM_PROVIDER: str = "gemini"
 
     # OpenAI key — required when LLM_PROVIDER=openai
     OPENAI_API_KEY: str = ""

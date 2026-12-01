@@ -38,6 +38,10 @@ a possible follow-up.
 
 ## Chat provider configuration
 
+- `LLM_PROVIDER=gemini` uses `GEMINI_API_KEY` and `GEMINI_CHAT_MODEL`
+  (`gemini-3.5-flash-lite` by default). This is the selected chat provider for
+  the next deployment; the deployed service still needs its environment
+  configured to use it.
 - `LLM_PROVIDER=openai` uses `OPENAI_API_KEY` and the existing `gpt-4o-mini`
   default. `OPENAI_BASE_URL` remains available for deterministic test fixtures.
 - `LLM_PROVIDER=deepseek` uses `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`
@@ -250,7 +254,8 @@ provider quota and are not part of CI.
 ### Metric definitions
 
 - **Groundedness rate**: the proportion of all cases for which the production
-  `evaluate_grounding` function returns `grounded=true`.
+  `evaluate_grounding` function (or `/api/chat` in route mode) returns
+  `grounded=true`.
 - **Hallucination rate**: the proportion of cases with at least one exact
   asserted forbidden fact or an asserted numeric, date, or price value that
   does not occur in the supplied knowledge fixtures. Negated or explicitly
@@ -270,12 +275,25 @@ provider quota and are not part of CI.
 - **Hedge validation**: a partially answerable case must state the known facts
   and explicitly disclose the missing information. A response containing only
   the known answer fails even when that answer is grounded.
-- Hedge wording is recognized by a phrase list, not semantic entailment. Adding
-  a marker can change per-case pass/fail, but does not change `groundedness_rate`,
-  which is computed independently by `evaluate_grounding`. Rescoring re-runs
-  the scorer against the current fixed fixtures; it does not preserve prior
-  route-level grounding flags. Compare a rescore with its source only when both
-  used the same context and scoring path.
+- **Required-fact first pass**: lowercase, English stemmed, order-insensitive
+  token-subset matching is applied within a sentence/clause. Negation conflicts
+  do not pass this fast path. A miss can be sent to a binary LLM judge in live
+  evaluation or with `--judge-live` rescoring; CI uses no judge or provider
+  calls. The judge is asked only whether the response states the required fact,
+  accepting paraphrases and inflections.
+- **Hedge first pass**: the existing marker set is normalized with the same
+  token/stem matching. A miss in live evaluation or `--judge-live` rescoring is
+  sent to the binary hedge rubric; deterministic CI remains offline.
+- These fast paths and judge calls affect per-case required-fact/hedge checks,
+  not `groundedness_rate`, which is computed independently by
+  `evaluate_grounding`. The hallucination metric is still the explicit
+  forbidden-fact/numeric/date/price check described above; this evaluator does
+  not claim to prove that every free-form answer claim is entailed. Live judge
+  calls use the selected live model and consume provider quota, but occur only
+  for normalized-match misses.
+- Rescoring re-runs the scorer against the current fixed fixtures; it does not
+  preserve prior route-level grounding flags. Compare a rescore with its source
+  only when both used the same context and scoring path.
 
 ### Versioned JSON schema
 
@@ -300,14 +318,22 @@ and `response`. `hallucination_sanity_probes` reports `total`, `detected`, and
 `all_detected`; `expected_escalation_case_count` records the number of cases
 whose expected behavior is escalation. Live results additionally identify the
 actual Gemini model and use a timestamped filename.
+For an API-route run, `grounded`, `confidence`, and `should_escalate` are the
+values returned by `/api/chat`; direct runner and stub modes use the same
+grounding evaluator locally.
+An immutable raw API result may include `route_result` on each case with those
+three route values; rescoring reads it without modifying the source file.
 
 ### Evaluation scope and run provenance
 
-`GEMINI_CHAT_MODEL` is used only by the opt-in evaluation runner. Production
-`POST /api/chat` calls `get_llm()` and selects its chat model using
-`LLM_PROVIDER` (`openai`, `deepseek`, or `openai-compatible`). Therefore, live
-Gemini results measure Gemini, not the model used by the shipped chat path. A
-run against the configured production provider is still pending.
+`GEMINI_CHAT_MODEL` is used by the opt-in Gemini evaluation and by production
+`POST /api/chat` only when `LLM_PROVIDER=gemini`. Production chat calls
+`get_llm()` and selects from `LLM_PROVIDER` (`gemini`, `openai`, `deepseek`, or
+`openai-compatible`); a live Gemini evaluation therefore measures Gemini, not
+necessarily the provider currently configured in the deployed service. Gemini
+is the selected provider for the next deployment and the code default, but the
+deployed service environment still needs to be switched and verified. A run
+against that deployed configuration is pending.
 
 The first live run, `live-20261201T072511068204Z.json`, was deleted after the
 scorer changed (hedge markers, negation handling, and Gemini structured-content
@@ -326,6 +352,19 @@ Rescored schema-version-1 results preserve the standard result fields and add
 `rescored_at` and `rescored_from`; `evaluated_at` remains the original run
 timestamp. `RUN_PRODUCTION_EVAL=1 python -m evals.run` evaluates the configured
 production provider and writes a timestamped `provider-<UTC>.json` file.
+
+### Retrieved-answer completeness
+
+After `/api/chat` generates text, it compares that response with complete
+sentences from the retrieved contexts that passed `split_contexts`. Any such
+sentence with at least two normalized content-token overlaps with the user's
+question that is not already covered by the response is appended before
+grounding/escalation evaluation. This preserves relevant policy conditions and
+next steps when generation omits them; the order-cancellation regression checks
+that both the pre-shipment/contact-support rule and the post-shipment rule reach
+the customer. This is a deterministic completeness fallback, not a claim-level
+entailment proof. It depends on the existing regex quarantine, which can miss
+paraphrased injections; the filter remains a speed bump, not a guarantee.
 
 ### Node to Python service boundary (code-verified)
 

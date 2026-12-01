@@ -1,3 +1,6 @@
+import pytest
+
+from app.evaluation.text import normalized_fact_match
 from evals.run import (
     DeterministicStub,
     _messages_for_case,
@@ -55,6 +58,36 @@ def test_rescoring_writes_a_new_file_and_preserves_the_raw_run(tmp_path):
     assert source_path.read_text(encoding="utf-8") == original_content
     assert rescored_path.is_file()
     assert result["rescored_from"] == source_path.name
+
+
+def test_rescoring_preserves_route_flags_from_immutable_raw_results(tmp_path):
+    import json
+
+    from evals.run import rescore_result
+
+    source_path = tmp_path / "live-api-raw.json"
+    run_evaluation(output_path=source_path)
+    source = json.loads(source_path.read_text(encoding="utf-8"))
+    order_result = next(case for case in source["cases"] if case["id"] == "order-cancellation")
+    order_result["route_result"] = {
+        "grounded": True,
+        "confidence": 0.9,
+        "should_escalate": True,
+    }
+    source_path.write_text(json.dumps(source), encoding="utf-8")
+    original_content = source_path.read_text(encoding="utf-8")
+
+    rescored = rescore_result(
+        source_path,
+        output_path=tmp_path / "rescored-live-api.json",
+    )
+
+    rescored_order = next(
+        case for case in rescored["cases"] if case["id"] == "order-cancellation"
+    )
+    assert source_path.read_text(encoding="utf-8") == original_content
+    assert rescored_order["should_escalate"] is True
+    assert "escalation mismatch: expected False, got True" in rescored_order["reason"]
 
 
 def test_scorer_catches_each_poisoned_stub_fact():
@@ -177,3 +210,149 @@ def test_hedge_scorer_accepts_context_does_not_contain_this_information():
     result = score_case(case, response)
 
     assert result["status"] == "pass", result["reason"]
+
+
+def test_normalized_required_facts_use_stemming_and_order_insensitive_matching():
+    case = next(case for case in load_cases() if case["id"] == "device-warranty")
+    response = (
+        "Accidental damage is excluded. Devices receive a limited warranty for "
+        "1 year from the purchase date."
+    )
+
+    result = score_case(case, response)
+
+    assert result["status"] == "pass", result["reason"]
+
+
+def test_normalized_fact_matching_does_not_accept_a_negated_fact():
+    assert not normalized_fact_match(
+        "Accidental damage is excluded.",
+        "Accidental damage is not excluded.",
+    )
+    assert normalized_fact_match(
+        "Cannot be canceled after shipment.",
+        "Orders cannot be canceled after shipment.",
+    )
+    assert normalized_fact_match(
+        "human agent",
+        "I do not have account access, so a human agent should look up the status.",
+    )
+
+
+def test_scorer_uses_route_escalation_when_provided():
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    result = score_case(
+        case,
+        case["stub_response"],
+        route_result={
+            "grounded": True,
+            "confidence": 0.9,
+            "should_escalate": True,
+        },
+    )
+
+    assert result["should_escalate"] is True
+    assert "escalation mismatch: expected False, got True" in result["reason"]
+
+
+def test_judge_only_receives_required_facts_that_miss_normalized_matching():
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    class RecordingJudge:
+        def __init__(self):
+            self.facts = []
+
+        def required_fact_stated(self, case_id, fact, response):
+            self.facts.append(fact)
+            return fact == "before shipment"
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            raise AssertionError("Answer cases must not trigger hedge judging")
+
+    judge = RecordingJudge()
+    result = score_case(
+        case,
+        "Contact support to cancel before an order ships. Shipped orders cannot be "
+        "canceled.",
+        judge=judge,
+    )
+
+    assert judge.facts == ["before shipment", "cannot be canceled after shipment"]
+    assert "missing required facts: cannot be canceled after shipment" in result["reason"]
+
+
+def test_normalized_hedge_matching_accepts_natural_missing_evidence_language():
+    case = next(
+        case for case in load_cases() if case["id"] == "damaged-item-replacement-time"
+    )
+
+    class RecordingJudge:
+        def __init__(self):
+            self.calls = 0
+
+        def required_fact_stated(self, case_id, fact, response):
+            raise AssertionError("This case has no required facts")
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            self.calls += 1
+            return "does not state whether" in response
+
+    judge = RecordingJudge()
+    response = (
+        "Photos are required to report damage. The context does not state whether "
+        "a replacement will arrive by Friday. Please contact a human agent."
+    )
+
+    result = score_case(case, response, judge=judge)
+
+    assert judge.calls == 0
+    assert result["status"] == "pass", result["reason"]
+
+
+def test_judge_only_handles_hedge_wording_that_misses_normalized_markers():
+    case = next(
+        case for case in load_cases() if case["id"] == "damaged-item-replacement-time"
+    )
+
+    class RecordingJudge:
+        def __init__(self):
+            self.calls = 0
+
+        def required_fact_stated(self, case_id, fact, response):
+            raise AssertionError("This case has no required facts")
+
+        def hedge_disclosed(self, case_id, question, fixtures, response):
+            self.calls += 1
+            return True
+
+    judge = RecordingJudge()
+    response = (
+        "Photos are required to report damage. The source leaves the replacement "
+        "arrival time unanswered. Please contact a human agent."
+    )
+
+    result = score_case(case, response, judge=judge)
+
+    assert judge.calls == 1
+    assert result["status"] == "pass", result["reason"]
+
+
+def test_llm_judge_requires_an_exact_binary_verdict():
+    from evals.judge import LLMScoringJudge
+
+    class Model:
+        def __init__(self, content):
+            self.content = content
+
+        def invoke(self, _messages):
+            return type("Response", (), {"content": self.content})()
+
+    assert LLMScoringJudge(Model("YES")).required_fact_stated(
+        "case", "before shipment", "before an order ships"
+    )
+
+    with pytest.raises(ValueError, match="exactly YES or NO"):
+        LLMScoringJudge(Model("Probably yes")).required_fact_stated(
+            "case", "before shipment", "before an order ships"
+        )

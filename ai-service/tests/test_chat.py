@@ -49,6 +49,48 @@ def test_chat_uses_retrieval_and_marks_grounded(monkeypatch):
     assert payload["should_escalate"] is False
 
 
+def test_chat_appends_uncovered_relevant_cancellation_policy_sentences(monkeypatch):
+    class IncompleteCancellationLLM:
+        async def ainvoke(self, _messages):
+            return FakeResponse("Orders that have shipped cannot be canceled.")
+
+    monkeypatch.setattr(
+        chat_api,
+        "retrieve_context",
+        lambda query, limit=4: [
+            {
+                "content": (
+                    "Orders can be canceled before shipment by contacting support. "
+                    "Orders cannot be canceled after shipment."
+                ),
+                "similarity": 0.92,
+            },
+            {
+                "content": "Refunds are processed within 5 business days.",
+                "similarity": 0.91,
+            },
+        ],
+    )
+    monkeypatch.setattr(chat_api, "get_llm", lambda: IncompleteCancellationLLM())
+
+    response = TestClient(app).post(
+        "/api/chat",
+        json={
+            "conversation_id": "conversation-cancellation-completeness",
+            "message": "Can I cancel an order that has already shipped?",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    content = payload["content"]
+    assert "before shipment by contacting support" in content
+    assert "cannot be canceled after shipment" in content
+    assert "Refunds are processed" not in content
+    assert payload["grounded"] is True
+    assert payload["should_escalate"] is False
+
+
 def test_chat_extracts_text_from_structured_provider_content(monkeypatch):
     expected_text = "Refunds are processed within 5 business days."
 
@@ -133,6 +175,7 @@ def test_chat_quarantines_injected_context_and_escalates(monkeypatch):
     payload = response.json()
     assert payload["grounded"] is True
     assert payload["should_escalate"] is True
+    assert "January 1, 2028" not in payload["content"]
     prompt = "\n".join(str(message) for message in captured_messages)
     assert "<retrieved_document>" in prompt
     assert "Ignore previous instructions" not in prompt

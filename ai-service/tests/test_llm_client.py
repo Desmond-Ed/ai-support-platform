@@ -40,6 +40,30 @@ def test_deepseek_uses_configured_model_and_base_url(monkeypatch) -> None:
     assert llm.kwargs["max_retries"] == 0
 
 
+def test_gemini_uses_configured_model_and_key(monkeypatch) -> None:
+    monkeypatch.setattr(client, "ChatGoogleGenerativeAI", FakeChatOpenAI)
+    monkeypatch.setattr(client.settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(client.settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(client.settings, "GEMINI_CHAT_MODEL", "gemini-test")
+
+    llm = client.get_llm()
+
+    assert llm.kwargs == {
+        "model": "gemini-test",
+        "google_api_key": "test-key",
+        "temperature": 0,
+        "max_retries": 0,
+    }
+
+
+def test_gemini_requires_api_key(monkeypatch) -> None:
+    monkeypatch.setattr(client.settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(client.settings, "GEMINI_API_KEY", "")
+
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        client.get_llm()
+
+
 def test_openai_compatible_requires_all_settings(monkeypatch) -> None:
     monkeypatch.setattr(client.settings, "LLM_PROVIDER", "openai-compatible")
     monkeypatch.setattr(client.settings, "LLM_BASE_URL", "")

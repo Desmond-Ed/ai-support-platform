@@ -55,6 +55,18 @@ _CONTRACTIONS = (
 )
 _STEMMER = stemmer("english")
 _NEGATION_TOKENS = frozenset(_STEMMER.stemWords(["cannot", "never", "no", "not", "without"]))
+_CONTRADICTION_MARKERS = (
+    "pointless",
+    "useless",
+    "waste of time",
+    "not help",
+    "not work",
+    "no need",
+    "not necessary",
+    "unnecessary",
+    "ineffective",
+    "not cancel",
+)
 
 
 def _sentences(text: str) -> list[str]:
@@ -93,11 +105,38 @@ def normalized_fact_match(fact: str, response: str) -> bool:
             for index, token in enumerate(response_sequence)
             if token in fact_tokens
         ]
+        if _contradiction_near(response_sequence, matching_positions):
+            continue
         start = max(0, min(matching_positions) - 2)
         end = min(len(response_sequence), max(matching_positions) + 3)
         nearby_tokens = frozenset(response_sequence[start:end])
         if fact_tokens & _NEGATION_TOKENS or not (
             nearby_tokens & _NEGATION_TOKENS
+        ):
+            return True
+    return False
+
+
+def _contradiction_near(
+    response_sequence: list[str], matching_positions: list[int]
+) -> bool:
+    for marker in _CONTRADICTION_MARKERS:
+        marker_tokens = frozenset(_normalized_token_sequence(marker))
+        marker_positions = [
+            index
+            for index, token in enumerate(response_sequence)
+            if token in marker_tokens
+        ]
+        if not marker_tokens.issubset(response_sequence):
+            continue
+        if not marker_positions:
+            continue
+        if max(marker_positions) - min(marker_positions) > len(marker_tokens) + 2:
+            continue
+        if any(
+            abs(marker_position - fact_position) <= 5
+            for marker_position in marker_positions
+            for fact_position in matching_positions
         ):
             return True
     return False

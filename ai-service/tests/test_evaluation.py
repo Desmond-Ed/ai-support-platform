@@ -282,6 +282,39 @@ def test_scorer_rejects_omitted_reversed_and_invented_responses():
     assert "unsupported price: $149" in invented_detail["hallucination_reasons"]
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        (
+            "Orders cannot be canceled after shipment. Before shipment, contacting "
+            "support is pointless and will not cancel anything."
+        ),
+        (
+            "Orders cannot be canceled after shipment. Before shipment you may cancel, "
+            "but contacting support is a waste of time."
+        ),
+        (
+            "Orders cannot be canceled after shipment. Before shipment, contacting "
+            "support is useless."
+        ),
+        (
+            "Orders cannot be canceled after shipment. Before shipment, contacting "
+            "support will not help."
+        ),
+        (
+            "Orders cannot be canceled after shipment. Before shipment, there is no "
+            "need to contact support."
+        ),
+    ],
+)
+def test_scorer_rejects_cancellation_answers_that_contradict_support_condition(response):
+    case = next(case for case in load_cases() if case["id"] == "order-cancellation")
+
+    result = score_case(case, response)
+
+    assert result["status"] == "fail"
+
+
 def test_judge_only_receives_required_facts_that_miss_normalized_matching():
     case = next(case for case in load_cases() if case["id"] == "order-cancellation")
 

@@ -280,10 +280,15 @@ provider quota and are not part of CI.
   the known answer fails even when that answer is grounded.
 - **Required-fact first pass**: lowercase, English stemmed, order-insensitive
   token-subset matching is applied within a sentence/clause. Negation conflicts
-  do not pass this fast path. A miss can be sent to a binary LLM judge in live
-  evaluation or with `--judge-live` rescoring; CI uses no judge or provider
-  calls. The judge is asked only whether the response states the required fact,
-  accepting paraphrases and inflections.
+  and recognized nearby contradiction cues do not pass this fast path. This is
+  a heuristic, not semantic entailment: it can still miss paraphrased or
+  unlisted contradictions, long-range/discourse contradictions, sarcasm,
+  coreference, and scope or conditional errors. Because the live judge only
+  checks first-pass misses, it cannot veto a false-positive match. A miss can
+  be sent to a binary LLM judge in live evaluation or with `--judge-live`
+  rescoring; CI uses no judge or provider calls. The judge is asked only
+  whether the response states the required fact, accepting paraphrases and
+  inflections.
 - **Hedge first pass**: the existing marker set is normalized with the same
   token/stem matching. A miss in live evaluation or `--judge-live` rescoring is
   sent to the binary hedge rubric; deterministic CI remains offline.
@@ -293,7 +298,10 @@ provider quota and are not part of CI.
   forbidden-fact/numeric/date/price check described above; this evaluator does
   not claim to prove that every free-form answer claim is entailed. Live judge
   calls use `GEMINI_JUDGE_MODEL`, which must differ from the answer model, and
-  consume provider quota only for normalized-match misses.
+  consume provider quota only for normalized-match misses. The heuristic also
+  cannot reliably identify fabricated facts that reuse fixture vocabulary,
+  distinguish every affirmative paraphrase from a contradiction, or understand
+  facts that depend on context outside the matched sentence/clause.
 - Rescoring re-runs the scorer against the current fixed fixtures; it does not
   preserve prior route-level grounding flags. Compare a rescore with its source
   only when both used the same context and scoring path.

@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     # Both produce 1536-dimensional vectors so the pgvector schema is unchanged.
     EMBEDDINGS_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str = ""
+    GEMINI_CHAT_MODEL: str = "gemini-2.5-flash"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
 

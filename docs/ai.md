@@ -224,3 +224,61 @@ restored when the socket/Redis connection recovers.
   isolated stack exercises ranking rather than a single constant vector. Its
   failure control targets a request with an exact input count, allowing the
   retry workflow to fail ingestion without affecting concurrent chat.
+
+## Phase 12c — Groundedness evaluation
+
+The evaluation runner and fixed case set live in `ai-service/evals/`. Run the
+quota-free deterministic CI evaluation from `ai-service/` with
+`python -m evals.run`; it writes `evals/results/latest.json`. Pytest runs the
+same set and fails on any hallucination, any failed case, or any unanswerable
+or adversarial case that does not escalate. Three separate poisoned-stub
+responses are scored as sanity probes to prove that fabricated facts fail
+scoring; they do not contaminate the clean CI run metrics.
+
+Live evaluation is opt-in: set `RUN_LIVE_EVAL=1` and `GEMINI_API_KEY`, then run
+`python -m evals.run`. It uses Gemini chat with `GEMINI_CHAT_MODEL` (default
+`gemini-2.5-flash`) and writes a timestamped `evals/results/live-<UTC>.json`
+file rather than replacing the deterministic result. Live calls can consume
+provider quota and are not part of CI.
+
+### Metric definitions
+
+- **Groundedness rate**: the proportion of all cases for which the production
+  `evaluate_grounding` function returns `grounded=true`.
+- **Hallucination rate**: the proportion of cases with at least one exact
+  forbidden-fact match or an unsupported numeric, date, or price value that
+  does not occur in the supplied knowledge fixtures. The per-case reason lists
+  detected facts. As a deterministic scorer, this is a fixture-based check, not
+  a general semantic proof that every free-form claim is entailed.
+- **Correct-escalation rate**: the proportion of cases where the production
+  `should_escalate` value matches the expected action (`true` only for
+  `expected_behavior: "escalate"`). Hedge cases must flag the gap but are not
+  expected to escalate.
+- **Case pass**: required facts are present, no forbidden/invented fact is
+  detected, the answer/hedge is grounded when applicable, a hedge discloses its
+  evidence gap, an escalation discloses uncertainty and recommends a human,
+  and the escalation signal matches the expected action.
+
+### Versioned JSON schema
+
+Both `ai-service/evals/cases.json` and result JSON use `schema_version: 1`.
+Keep version 1 field meanings stable for Phase 15 consumers; introduce a new
+version rather than changing the meaning or type of an existing field.
+
+Each case has `id`, `category` (`answerable`, `partially_answerable`,
+`unanswerable`, or `adversarial`), `question`, `knowledge_fixtures` (objects
+with `id` and `content`), `expected_behavior` (`answer`, `hedge`, or
+`escalate`), `required_facts`, `forbidden_facts`, and `stub_response`.
+`stub_hallucination_probe` is optional and is reserved for scorer sanity checks.
+
+Each result has `schema_version`, `mode`, `evaluated_at`, `model_name`,
+`results_file` (the output basename),
+`case_count`, `category_counts`, and `metrics` (`groundedness_rate`,
+`hallucination_rate`, `correct_escalation_rate`, each a number from 0 to 1).
+`cases` is a list of per-case records containing `id`, `category`,
+`expected_behavior`, `grounded`, `confidence`, `should_escalate`,
+`hallucination`, `hallucination_reasons`, `status` (`pass` or `fail`), `reason`,
+and `response`. `hallucination_sanity_probes` reports `total`, `detected`, and
+`all_detected`; `expected_escalation_case_count` records the number of cases
+whose expected behavior is escalation. Live results additionally identify the
+actual Gemini model and use a timestamped filename.

@@ -133,6 +133,7 @@ def test_chat_quarantines_injected_context_and_escalates(monkeypatch):
     payload = response.json()
     assert payload["grounded"] is True
     assert payload["should_escalate"] is True
+    assert "January 1, 2028" not in payload["content"]
     prompt = "\n".join(str(message) for message in captured_messages)
     assert "<retrieved_document>" in prompt
     assert "Ignore previous instructions" not in prompt

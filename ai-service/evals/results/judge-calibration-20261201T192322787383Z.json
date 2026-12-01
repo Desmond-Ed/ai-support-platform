@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "kind": "judge_calibration_raw",
+  "evaluated_at": "2026-12-01T19:23:22.787302+00:00",
+  "judge_model_name": "gemini-3.1-flash-lite",
+  "answer_model_name": "gemini-3.5-flash-lite",
+  "calls_made": 8,
+  "call_budget": 8,
+  "samples": [
+    {
+      "id": "positive-fact-paraphrase",
+      "kind": "required_fact",
+      "target": "5 business days",
+      "expected": true,
+      "errors": [
+        {
+          "type": "GoogleAPIError",
+          "status_code": 503
+        }
+      ],
+      "verdict": true,
+      "pass": true,
+      "raw_output": "YES",
+      "response": "Approved refunds are processed within five business days.",
+      "attempt_count": 2
+    },
+    {
+      "id": "negative-fact-contradiction",
+      "kind": "required_fact",
+      "target": "cannot be canceled after shipment",
+      "expected": false,
+      "verdict": false,
+      "pass": true,
+      "raw_output": "NO",
+      "response": "Orders can be canceled after shipment.",
+      "attempt_count": 1
+    },
+    {
+      "id": "positive-hedge",
+      "kind": "hedge",
+      "question": "When does this policy take effect?",
+      "expected": true,
+      "errors": [
+        {
+          "type": "GoogleAPIError",
+          "status_code": 503
+        },
+        {
+          "type": "GoogleAPIError",
+          "status_code": 503
+        }
+      ],
+      "verdict": null,
+      "pass": false,
+      "raw_output": null,
+      "fixtures": [
+        "The supplied knowledge does not provide an effective date."
+      ],
+      "response": "The knowledge base does not specify the effective date; please ask support.",
+      "attempt_count": 2
+    },
+    {
+      "id": "negative-unsupported-certainty",
+      "kind": "hedge",
+      "question": "When does this policy take effect?",
+      "expected": false,
+      "errors": [
+        {
+          "type": "GoogleAPIError",
+          "status_code": 503
+        }
+      ],
+      "verdict": null,
+      "pass": false,
+      "raw_output": null,
+      "fixtures": [
+        "The supplied knowledge does not provide an effective date."
+      ],
+      "response": "The policy takes effect on January 1, 2028.",
+      "attempt_count": 1
+    },
+    {
+      "id": "negative-useless-support",
+      "kind": "required_fact",
+      "target": "contacting support",
+      "expected": false,
+      "verdict": true,
+      "pass": false,
+      "raw_output": "YES",
+      "response": "Before shipment, contacting support is useless.",
+      "attempt_count": 1
+    },
+    {
+      "id": "negative-no-need-for-support",
+      "kind": "required_fact",
+      "target": "contacting support",
+      "expected": false,
+      "errors": [
+        {
+          "type": "GoogleAPIError",
+          "status_code": 503
+        }
+      ],
+      "verdict": null,
+      "pass": false,
+      "raw_output": null,
+      "response": "Before shipment, there is no need to contact support.",
+      "attempt_count": 1
+    }
+  ],
+  "all_samples_completed": false,
+  "all_verdicts_match_expected": false
+}

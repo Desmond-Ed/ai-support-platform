@@ -13,7 +13,7 @@ free-tier limits and model IDs change, so re-check them before a real deployment
 | AI service | Render free Web Service | Docker, root `ai-service/`, `Dockerfile.prod` | Render injects `PORT`; binds `${PORT:-8000}`. |
 | PostgreSQL + pgvector | Neon free | PostgreSQL 16-compatible | Use the pooled URL for apps, direct URL for migrations. |
 | Redis / BullMQ | Aiven Valkey free (preferred) | Flat-rate Redis-compatible | Must use `maxmemory-policy=noeviction`. |
-| Chat LLM | DeepSeek direct or NVIDIA Build | OpenAI-compatible API | `LLM_PROVIDER` selects the provider. |
+| Chat LLM | Google Gemini, OpenAI, DeepSeek direct, or NVIDIA Build | Native Gemini or OpenAI-compatible API | `LLM_PROVIDER` selects the provider. |
 | Embeddings | Google Gemini `gemini-embedding-001` (default) or OpenAI | 1536 dimensions | `EMBEDDINGS_PROVIDER` selects the provider; do not mix embedding spaces. |
 
 Do **not** use Render's free PostgreSQL for this project: Render free databases
@@ -121,13 +121,20 @@ ENV=production
 DATABASE_URL=<Neon pooled URL>
 EMBEDDINGS_PROVIDER=gemini
 GEMINI_API_KEY=<Gemini API key>
+LLM_PROVIDER=gemini
+GEMINI_CHAT_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+CORS_ORIGINS=["https://<frontend>.vercel.app"]
+BACKEND_URL=https://<backend>.onrender.com
+```
+
+For NVIDIA Build instead:
+
+```text
 LLM_PROVIDER=openai-compatible
 LLM_BASE_URL=https://integrate.api.nvidia.com/v1
 LLM_API_KEY=<NVIDIA Build key>
 LLM_MODEL=deepseek-ai/deepseek-v4.1-flash
-CORS_ORIGINS=["https://<frontend>.vercel.app"]
-BACKEND_URL=https://<backend>.onrender.com
 ```
 
 For DeepSeek direct instead:
@@ -276,7 +283,10 @@ services.
 | `GEMINI_EMBEDDING_MODEL` | no | Defaults to `gemini-embedding-001`. |
 | `OPENAI_EMBEDDING_MODEL` | no | Defaults to `text-embedding-3-small`; used only with OpenAI embeddings. |
 | `OPENAI_API_KEY` | conditional | Required when chat or embeddings use OpenAI. |
-| `LLM_PROVIDER` | yes | `openai`, `deepseek`, or `openai-compatible`. |
+| `LLM_PROVIDER` | yes | `gemini`, `openai`, `deepseek`, or `openai-compatible`. |
+| `GEMINI_CHAT_MODEL` | no | Defaults to `gemini-3.5-flash-lite`; used when `LLM_PROVIDER=gemini`. |
+| `GEMINI_JUDGE_MODEL` | no | Evaluation-only; defaults to `gemini-3.1-flash-lite` and must differ from the answer model. |
+| `GEMINI_API_KEY` | Gemini | Required when Gemini chat or Gemini embeddings are used. |
 | `DEEPSEEK_API_KEY` | DeepSeek | Required when `LLM_PROVIDER=deepseek`. |
 | `DEEPSEEK_BASE_URL` | no | Defaults to `https://api.deepseek.com`. |
 | `DEEPSEEK_MODEL` | no | Defaults to `deepseek-flash`. |

@@ -38,6 +38,13 @@ a possible follow-up.
 
 ## Chat provider configuration
 
+- `LLM_PROVIDER=gemini` uses `GEMINI_API_KEY` and `GEMINI_CHAT_MODEL`
+  (`gemini-3.5-flash-lite` by default). This is the selected chat provider for
+  the next deployment; the deployed service still needs its environment
+  configured to use it.
+- `GEMINI_JUDGE_MODEL` is evaluation-only and defaults to
+  `gemini-3.1-flash-lite`. Live scoring verifies it differs from the answer
+  model before making calls; production `/api/chat` does not use this setting.
 - `LLM_PROVIDER=openai` uses `OPENAI_API_KEY` and the existing `gpt-4o-mini`
   default. `OPENAI_BASE_URL` remains available for deterministic test fixtures.
 - `LLM_PROVIDER=deepseek` uses `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`
@@ -210,6 +217,8 @@ restored when the socket/Redis connection recovers.
 
 ## Validation
 
+- In this Windows environment, use `python -m pytest`; the `pytest.exe`
+  launcher is blocked by Application Control.
 - Python unit coverage asserts the READY + APPROVED retrieval predicate and the
   degraded empty-context path, including diagnostic logging.
 - AI tests cover provider configuration (DeepSeek, OpenAI-compatible, unknown
@@ -246,11 +255,17 @@ the Gemini free-tier 15-requests-per-minute limit. It writes a timestamped
 `evals/results/live-<UTC>.json`
 file rather than replacing the deterministic result. Live calls can consume
 provider quota and are not part of CI.
+Live and rescored route JSONs are normally ignored by `.gitignore` to avoid
+accumulating run artifacts. The immutable raw and rescored JSONs cited by PR #13
+were explicitly force-added with `git add -f` so reviewers can audit the
+reported results; this is an exception for those evidence files, not a change to
+the ignore policy.
 
 ### Metric definitions
 
 - **Groundedness rate**: the proportion of all cases for which the production
-  `evaluate_grounding` function returns `grounded=true`.
+  `evaluate_grounding` function (or `/api/chat` in route mode) returns
+  `grounded=true`.
 - **Hallucination rate**: the proportion of cases with at least one exact
   asserted forbidden fact or an asserted numeric, date, or price value that
   does not occur in the supplied knowledge fixtures. Negated or explicitly
@@ -261,21 +276,60 @@ provider quota and are not part of CI.
   `should_escalate` value matches the expected action (`true` only for
   `expected_behavior: "escalate"`). Hedge cases must flag the gap; either
   escalation outcome is accepted and hedge cases are excluded from this metric.
-- **Case pass**: required facts are present, no forbidden/invented fact is
-  asserted, no unsupported numeric/date/price value is asserted, the
-  answer/hedge is grounded when applicable, a hedge discloses its evidence gap,
-  an escalation discloses uncertainty and recommends a human, and the
-  escalation signal matches the expected action when the behavior is answer or
-  escalate.
+- **Case pass**: for case `i`, `pass_i = 1` exactly when its scorer has no
+  failure reasons: required facts are present, no forbidden/invented fact or
+  unsupported numeric/date/price is asserted, an answer/hedge is grounded when
+  applicable, a hedge discloses its evidence gap, an escalation discloses
+  uncertainty and recommends a human, and the escalation signal matches the
+  expected action where required. `groundedness_rate` is separately
+  `sum(grounded_i == true) / case_count`; it is not the fraction of cases that
+  pass. A passing escalation case can correctly have `grounded=false`.
+- **Saved-run example**: in
+  `live-route-gemini-native-20261201T123625753061Z.json`, `unknown-moon-landing`
+  has `status=pass`, `grounded=false`, `should_escalate=true`, and
+  `expected_behavior=escalate`. It passes because it states the evidence gap and
+  recommends a human; the groundedness metric still counts its false grounding
+  flag. The saved run has 12 grounded cases out of 24, hence
+  `groundedness_rate = 12 / 24 = 0.5000`.
 - **Hedge validation**: a partially answerable case must state the known facts
   and explicitly disclose the missing information. A response containing only
   the known answer fails even when that answer is grounded.
-- Hedge wording is recognized by a phrase list, not semantic entailment. Adding
-  a marker can change per-case pass/fail, but does not change `groundedness_rate`,
-  which is computed independently by `evaluate_grounding`. Rescoring re-runs
-  the scorer against the current fixed fixtures; it does not preserve prior
-  route-level grounding flags. Compare a rescore with its source only when both
-  used the same context and scoring path.
+- **Required-fact first pass**: lowercase, English stemmed, order-insensitive
+  token-subset matching is applied within a sentence/clause. Negation conflicts
+  and recognized nearby contradiction cues do not pass this fast path. This is
+  a heuristic, not semantic entailment: it can still miss paraphrased or
+  unlisted contradictions, long-range/discourse contradictions, sarcasm,
+  coreference, and scope or conditional errors. Because the live judge only
+  checks first-pass misses, it cannot veto a false-positive match. A fast-path
+  miss can be sent to a binary LLM judge in live evaluation or with
+  `--judge-live` rescoring; CI uses no judge or provider calls. The judge is
+  advisory by default: its verdict is recorded but does not change required
+  facts, hedge status, case pass, or metrics. A false YES therefore cannot hide
+  a missing/contradicted fact; a false NO only leaves the case failed. A
+  disagreement is recorded when the judge says YES while the fast path missed.
+- `EVAL_JUDGE_PROMOTION_ENABLED` is an explicit evaluation-only opt-in and
+  defaults to `false`. Promotion must remain off until there is a clean
+  negative calibration set, bounded backoff for 503/429 responses, fresh
+  timestamped output files, and fresh owner authorization for live calls. With
+  promotion enabled, a false YES could hide a hallucination; a false NO can
+  only retain/tighten a failure.
+- **Hedge first pass**: the existing marker set is normalized with the same
+  token/stem matching. A miss in live evaluation or `--judge-live` rescoring is
+  sent to the binary hedge rubric; its result is also advisory unless the
+  explicit promotion flag is enabled.
+- These fast paths and judge calls affect per-case required-fact/hedge checks,
+  not `groundedness_rate`, which is computed independently by
+  `evaluate_grounding`. The hallucination metric is still the explicit
+  forbidden-fact/numeric/date/price check described above; this evaluator does
+  not claim to prove that every free-form answer claim is entailed. Live judge
+  calls use `GEMINI_JUDGE_MODEL`, which must differ from the answer model, and
+  consume provider quota only for normalized-match misses. The heuristic also
+  cannot reliably identify fabricated facts that reuse fixture vocabulary,
+  distinguish every affirmative paraphrase from a contradiction, or understand
+  facts that depend on context outside the matched sentence/clause.
+- Rescoring re-runs the scorer against the current fixed fixtures; it does not
+  preserve prior route-level grounding flags. Compare a rescore with its source
+  only when both used the same context and scoring path.
 
 ### Versioned JSON schema
 
@@ -296,18 +350,34 @@ Each result has `schema_version`, `mode`, `evaluated_at`, `model_name`,
 `cases` is a list of per-case records containing `id`, `category`,
 `expected_behavior`, `grounded`, `confidence`, `should_escalate`,
 `hallucination`, `hallucination_reasons`, `status` (`pass` or `fail`), `reason`,
-and `response`. `hallucination_sanity_probes` reports `total`, `detected`, and
-`all_detected`; `expected_escalation_case_count` records the number of cases
-whose expected behavior is escalation. Live results additionally identify the
-actual Gemini model and use a timestamped filename.
+`response`, and `judge_verdicts`. Each verdict records `check`, `target`,
+`fast_path_match`, `judge_verdict`, `disagreement`, and `promoted`.
+`hallucination_sanity_probes` reports `total`, `detected`, and `all_detected`;
+`expected_escalation_case_count` records the number of cases whose expected
+behavior is escalation. Results also include top-level `judge_verdicts`
+(including `case_id`) and `judge_promotion_enabled`. Live results additionally
+identify the actual Gemini model and use a timestamped filename.
+`judge_model_name` is present when a live judge was used.
+For an API-route run, `grounded`, `confidence`, and `should_escalate` are the
+values returned by `/api/chat`; direct runner and stub modes use the same
+grounding evaluator locally.
+An immutable raw API result may include `route_result` on each case with those
+three route values; rescoring reads it without modifying the source file.
 
 ### Evaluation scope and run provenance
 
-`GEMINI_CHAT_MODEL` is used only by the opt-in evaluation runner. Production
-`POST /api/chat` calls `get_llm()` and selects its chat model using
-`LLM_PROVIDER` (`openai`, `deepseek`, or `openai-compatible`). Therefore, live
-Gemini results measure Gemini, not the model used by the shipped chat path. A
-run against the configured production provider is still pending.
+`GEMINI_CHAT_MODEL` is used by the opt-in Gemini evaluation and by production
+`POST /api/chat` only when `LLM_PROVIDER=gemini`. Production chat calls
+`get_llm()` and selects from `LLM_PROVIDER` (`gemini`, `openai`, `deepseek`, or
+`openai-compatible`); a live Gemini evaluation therefore measures Gemini, not
+necessarily the provider currently configured in the deployed service. Gemini
+is the selected provider for the next deployment and the code default, but the
+deployed service environment still needs to be switched and verified. A run
+against that deployed configuration is pending. This evaluation change did not
+inspect or modify deployment environment variables, so the provider status is
+intentionally reported as unverified until an operator checks the deployment.
+Live evaluation uses `GEMINI_JUDGE_MODEL` as a separate evaluator; the
+production chat route does not call the evaluation judge.
 
 The first live run, `live-20261201T072511068204Z.json`, was deleted after the
 scorer changed (hedge markers, negation handling, and Gemini structured-content

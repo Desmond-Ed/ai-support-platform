@@ -2,6 +2,8 @@ import asyncio
 import logging
 from typing import Any
 
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
 from app.core.config import get_settings
@@ -44,6 +46,21 @@ def llm_configuration_error() -> str | None:
     """Validate provider settings without constructing a client or calling out."""
     provider = settings.LLM_PROVIDER.strip().lower()
 
+    if provider == "gemini":
+        missing = [
+            name
+            for name, value in (
+                ("GEMINI_API_KEY", settings.GEMINI_API_KEY),
+                ("GEMINI_CHAT_MODEL", settings.GEMINI_CHAT_MODEL),
+            )
+            if not value
+        ]
+        return (
+            f"{', '.join(missing)} required when LLM_PROVIDER=gemini"
+            if missing
+            else None
+        )
+
     if provider == "deepseek":
         missing = [
             name
@@ -84,12 +101,20 @@ def llm_configuration_error() -> str | None:
     return f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}"
 
 
-def get_llm() -> ChatOpenAI:
+def get_llm() -> BaseChatModel:
     error = llm_configuration_error()
     if error:
         raise RuntimeError(error)
 
     provider = settings.LLM_PROVIDER.lower()
+
+    if provider == "gemini":
+        return ChatGoogleGenerativeAI(
+            model=settings.GEMINI_CHAT_MODEL,
+            google_api_key=settings.GEMINI_API_KEY,
+            temperature=0,
+            max_retries=0,
+        )
 
     if provider == "deepseek":
         return ChatOpenAI(
@@ -137,7 +162,7 @@ def get_llm() -> ChatOpenAI:
 
 
 async def invoke_with_retry(
-    llm: ChatOpenAI,
+    llm: BaseChatModel,
     messages: list[Any],
     *,
     max_attempts: int = LLM_MAX_ATTEMPTS,

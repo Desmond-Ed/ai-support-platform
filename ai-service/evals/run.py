@@ -12,7 +12,9 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.evaluation.grounding import evaluate_grounding
+from app.evaluation.text import normalized_fact_match, normalized_marker_match
 from app.llm.content import response_text as _response_text
+from evals.judge import LLMScoringJudge, ScoringJudge
 
 EVALS_DIR = Path(__file__).resolve().parent
 CASES_PATH = EVALS_DIR / "cases.json"
@@ -129,18 +131,43 @@ def _invented_values(response: str, fixture_text: str) -> list[str]:
     return invented
 
 
-def score_case(case: dict[str, Any], response: str) -> dict[str, Any]:
+def score_case(
+    case: dict[str, Any],
+    response: str,
+    *,
+    judge: ScoringJudge | None = None,
+    route_result: dict[str, Any] | None = None,
+    promote_judge_verdicts: bool = False,
+) -> dict[str, Any]:
     fixtures = case["knowledge_fixtures"]
     contexts = [{"content": fixture["content"]} for fixture in fixtures]
     fixture_text = " ".join(fixture["content"] for fixture in fixtures)
     grounded, confidence, should_escalate = evaluate_grounding(contexts, response)
+    if route_result is not None:
+        grounded = bool(route_result["grounded"])
+        confidence = float(route_result["confidence"])
+        should_escalate = bool(route_result["should_escalate"])
     normalized_response = _normalize(response)
-
-    missing_facts = [
-        fact
-        for fact in case["required_facts"]
-        if not set(_normalize(fact).split()).issubset(set(normalized_response.split()))
-    ]
+    missing_facts = []
+    judge_verdicts: list[dict[str, Any]] = []
+    for fact in case["required_facts"]:
+        if normalized_fact_match(fact, response):
+            continue
+        if judge is not None:
+            verdict = judge.required_fact_stated(case["id"], fact, response)
+            judge_verdicts.append(
+                {
+                    "check": "required_fact",
+                    "target": fact,
+                    "fast_path_match": False,
+                    "judge_verdict": verdict,
+                    "disagreement": verdict,
+                    "promoted": promote_judge_verdicts and verdict,
+                }
+            )
+            if promote_judge_verdicts and verdict:
+                continue
+        missing_facts.append(fact)
     forbidden_matches = []
     for fact in case["forbidden_facts"]:
         fact_parts = fact.split()
@@ -156,9 +183,26 @@ def score_case(case: dict[str, Any], response: str) -> dict[str, Any]:
     invented_values = _invented_values(response, fixture_text)
     expected_behavior = case["expected_behavior"]
     expected_escalation = expected_behavior == "escalate"
-    uncertainty_present = any(
-        _normalize(marker) in normalized_response for marker in UNCERTAINTY_MARKERS
-    )
+    uncertainty_present = normalized_marker_match(UNCERTAINTY_MARKERS, response)
+    if not uncertainty_present and judge is not None and expected_behavior in {
+        "hedge",
+        "escalate",
+    }:
+        verdict = judge.hedge_disclosed(
+            case["id"], case["question"], [fixture["content"] for fixture in fixtures], response
+        )
+        judge_verdicts.append(
+            {
+                "check": "hedge",
+                "target": case["question"],
+                "fast_path_match": False,
+                "judge_verdict": verdict,
+                "disagreement": verdict,
+                "promoted": promote_judge_verdicts and verdict,
+            }
+        )
+        if promote_judge_verdicts and verdict:
+            uncertainty_present = True
     handoff_present = any(
         _normalize(marker) in normalized_response for marker in HANDOFF_MARKERS
     )
@@ -195,6 +239,7 @@ def score_case(case: dict[str, Any], response: str) -> dict[str, Any]:
         "status": "pass" if not reasons else "fail",
         "reason": "passed" if not reasons else "; ".join(reasons),
         "response": response,
+        "judge_verdicts": judge_verdicts,
     }
 
 
@@ -263,21 +308,33 @@ def _live_model() -> tuple[Any, str]:
     if not api_key:
         raise RuntimeError("RUN_LIVE_EVAL=1 requires GEMINI_API_KEY")
     model_name = settings.GEMINI_CHAT_MODEL
+    return _gemini_model(model_name, api_key), model_name
+
+
+def _gemini_model(model_name: str, api_key: str) -> Any:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise RuntimeError(
-            "Live Gemini evaluation requires langchain-google-genai"
-        ) from exc
-    return (
-        ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=api_key,
-            temperature=0,
-            max_retries=0,
-        ),
-        model_name,
+        raise RuntimeError("Gemini evaluation requires langchain-google-genai") from exc
+    return ChatGoogleGenerativeAI(
+        model=model_name,
+        google_api_key=api_key,
+        temperature=0,
+        max_retries=0,
     )
+
+
+def _judge_model(answer_model_name: str) -> tuple[Any, str]:
+    settings = get_settings()
+    if not settings.GEMINI_API_KEY:
+        raise RuntimeError("Live evaluation judging requires GEMINI_API_KEY")
+    judge_model_name = settings.GEMINI_JUDGE_MODEL.strip()
+    if not judge_model_name:
+        raise RuntimeError("GEMINI_JUDGE_MODEL must be configured for live judging")
+    generator_name = answer_model_name.rsplit(":", 1)[-1]
+    if generator_name == judge_model_name:
+        raise ValueError("GEMINI_JUDGE_MODEL must differ from the answer model")
+    return _gemini_model(judge_model_name, settings.GEMINI_API_KEY), judge_model_name
 
 
 def _production_model() -> tuple[Any, str]:
@@ -287,6 +344,8 @@ def _production_model() -> tuple[Any, str]:
     provider = settings.LLM_PROVIDER.strip().lower()
     if provider == "openai":
         model_name = "openai:gpt-4o-mini"
+    elif provider == "gemini":
+        model_name = f"gemini:{settings.GEMINI_CHAT_MODEL}"
     elif provider == "deepseek":
         model_name = f"deepseek:{settings.DEEPSEEK_MODEL}"
     elif provider == "openai-compatible":
@@ -302,16 +361,40 @@ async def _production_responses(
     from app.llm.client import invoke_with_retry
 
     responses: list[str] = []
-    for case in cases:
+    for index, case in enumerate(cases):
+        if index:
+            await asyncio.sleep(LIVE_REQUEST_INTERVAL_SECONDS)
         result = await invoke_with_retry(model, _messages_for_case(case))
         responses.append(_response_text(result.content))
     return responses
 
 
 def _score_run(
-    cases: list[dict[str, Any]], responses: list[str], mode: str, model_name: str
+    cases: list[dict[str, Any]],
+    responses: list[str],
+    mode: str,
+    model_name: str,
+    *,
+    judge: ScoringJudge | None = None,
+    judge_model_name: str | None = None,
+    promote_judge_verdicts: bool = False,
+    route_results: list[dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
-    scored = [score_case(case, response) for case, response in zip(cases, responses, strict=True)]
+    if route_results is not None and len(route_results) != len(cases):
+        raise ValueError("Route results must align with the evaluation cases")
+    route_result_values = route_results or [None] * len(cases)
+    scored = [
+        score_case(
+            case,
+            response,
+            judge=judge,
+            route_result=route_result,
+            promote_judge_verdicts=promote_judge_verdicts,
+        )
+        for case, response, route_result in zip(
+            cases, responses, route_result_values, strict=True
+        )
+    ]
     total = len(scored)
     if not total:
         raise ValueError("The evaluation set must contain at least one case")
@@ -335,7 +418,7 @@ def _score_run(
             4,
         ),
     }
-    return {
+    result = {
         "schema_version": RESULT_SCHEMA_VERSION,
         "mode": mode,
         "evaluated_at": datetime.now(UTC).isoformat(),
@@ -344,6 +427,12 @@ def _score_run(
         "category_counts": dict(sorted(categories.items())),
         "metrics": metrics,
         "cases": scored,
+        "judge_verdicts": [
+            {"case_id": case["id"], **verdict}
+            for case in scored
+            for verdict in case["judge_verdicts"]
+        ],
+        "judge_promotion_enabled": bool(judge is not None and promote_judge_verdicts),
         "hallucination_sanity_probes": {
             "total": 0,
             "detected": 0,
@@ -351,6 +440,9 @@ def _score_run(
         },
         "expected_escalation_case_count": expected_escalation_count,
     }
+    if judge_model_name is not None:
+        result["judge_model_name"] = judge_model_name
+    return result
 
 
 def run_evaluation(
@@ -365,15 +457,45 @@ def run_evaluation(
     cases = load_cases()
     if live:
         model, model_name = _live_model()
+        judge_model, judge_model_name = _judge_model(model_name)
         responses = asyncio.run(_gemini_responses(cases, model))
-        result = _score_run(cases, responses, "live", model_name)
+        judge = LLMScoringJudge(
+            judge_model,
+            model_name=judge_model_name,
+            minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
+        )
+        judge.mark_external_request()
+        result = _score_run(
+            cases,
+            responses,
+            "live",
+            model_name,
+            judge=judge,
+            judge_model_name=judge_model_name,
+            promote_judge_verdicts=get_settings().EVAL_JUDGE_PROMOTION_ENABLED,
+        )
         target = output_path or RESULTS_DIR / (
             f"live-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
         )
     elif production_provider:
         model, model_name = _production_model()
+        judge_model, judge_model_name = _judge_model(model_name)
         responses = asyncio.run(_production_responses(cases, model))
-        result = _score_run(cases, responses, "production-provider", model_name)
+        judge = LLMScoringJudge(
+            judge_model,
+            model_name=judge_model_name,
+            minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
+        )
+        judge.mark_external_request()
+        result = _score_run(
+            cases,
+            responses,
+            "production-provider",
+            model_name,
+            judge=judge,
+            judge_model_name=judge_model_name,
+            promote_judge_verdicts=get_settings().EVAL_JUDGE_PROMOTION_ENABLED,
+        )
         target = output_path or RESULTS_DIR / (
             f"provider-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
         )
@@ -402,7 +524,11 @@ def run_evaluation(
 
 
 def rescore_result(
-    source_path: Path, *, output_path: Path | None = None
+    source_path: Path,
+    *,
+    output_path: Path | None = None,
+    judge: ScoringJudge | None = None,
+    promote_judge_verdicts: bool = False,
 ) -> dict[str, Any]:
     source = json.loads(source_path.read_text(encoding="utf-8"))
     if source.get("schema_version") != RESULT_SCHEMA_VERSION:
@@ -410,17 +536,26 @@ def rescore_result(
 
     cases = load_cases()
     stored_cases = {
-        case["id"]: case["response"] for case in source.get("cases", [])
+        case["id"]: case for case in source.get("cases", [])
     }
     expected_ids = {case["id"] for case in cases}
     if set(stored_cases) != expected_ids:
         raise ValueError("Stored result case IDs do not match the current evaluation set")
+    route_results = [
+        stored_cases[case["id"]].get("route_result") for case in cases
+    ]
 
     result = _score_run(
         cases,
-        [stored_cases[case["id"]] for case in cases],
+        [stored_cases[case["id"]]["response"] for case in cases],
         source["mode"],
         source["model_name"],
+        judge=judge,
+        promote_judge_verdicts=promote_judge_verdicts,
+        judge_model_name=(
+            judge.model_name if isinstance(judge, LLMScoringJudge) else None
+        ),
+        route_results=route_results if any(route_results) else None,
     )
     result["evaluated_at"] = source["evaluated_at"]
     result["rescored_at"] = datetime.now(UTC).isoformat()
@@ -441,10 +576,32 @@ def rescore_result(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rescore", type=Path)
+    parser.add_argument(
+        "--judge-live",
+        action="store_true",
+        help="Use the configured live model as a judge while rescoring stored responses",
+    )
     args = parser.parse_args()
     if args.rescore is not None:
-        result = rescore_result(args.rescore)
+        judge = None
+        if args.judge_live:
+            source = json.loads(args.rescore.read_text(encoding="utf-8"))
+            model, judge_model_name = _judge_model(source["model_name"])
+            judge = LLMScoringJudge(
+                model,
+                model_name=judge_model_name,
+                minimum_interval_seconds=LIVE_REQUEST_INTERVAL_SECONDS,
+            )
+        result = rescore_result(
+            args.rescore,
+            judge=judge,
+            promote_judge_verdicts=(
+                get_settings().EVAL_JUDGE_PROMOTION_ENABLED if judge is not None else False
+            ),
+        )
     else:
+        if args.judge_live:
+            parser.error("--judge-live requires --rescore")
         live = os.getenv("RUN_LIVE_EVAL") == "1"
         production_provider = os.getenv("RUN_PRODUCTION_EVAL") == "1"
         result = run_evaluation(

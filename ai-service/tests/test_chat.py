@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi.testclient import TestClient
 
 from app.api import chat as chat_api
@@ -6,7 +8,7 @@ from app.main import app
 
 
 class FakeResponse:
-    def __init__(self, content: str):
+    def __init__(self, content: Any):
         self.content = content
 
 
@@ -45,6 +47,57 @@ def test_chat_uses_retrieval_and_marks_grounded(monkeypatch):
     assert payload["grounded"] is True
     assert payload["confidence"] > 0.5
     assert payload["should_escalate"] is False
+
+
+def test_chat_extracts_text_from_structured_provider_content(monkeypatch):
+    expected_text = "Refunds are processed within 5 business days."
+
+    class StructuredLLM:
+        async def ainvoke(self, _messages):
+            return FakeResponse(
+                [
+                    {
+                        "type": "text",
+                        "text": expected_text,
+                        "extras": {"signature": "must-not-reach-customer"},
+                    }
+                ]
+            )
+
+    monkeypatch.setattr(
+        chat_api,
+        "retrieve_context",
+        lambda query, limit=4: [
+            {"content": expected_text, "similarity": 0.92},
+        ],
+    )
+    monkeypatch.setattr(chat_api, "get_llm", lambda: StructuredLLM())
+
+    response = TestClient(app).post(
+        "/api/chat",
+        json={"conversation_id": "conversation-structured", "message": "When do refunds arrive?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == expected_text
+    assert "must-not-reach-customer" not in response.text
+
+
+def test_chat_rejects_provider_content_without_text(monkeypatch):
+    class NonTextLLM:
+        async def ainvoke(self, _messages):
+            return FakeResponse([{"type": "image", "data": "not text"}])
+
+    monkeypatch.setattr(chat_api, "retrieve_context", lambda query, limit=4: [])
+    monkeypatch.setattr(chat_api, "get_llm", lambda: NonTextLLM())
+
+    response = TestClient(app).post(
+        "/api/chat",
+        json={"conversation_id": "conversation-no-text", "message": "What is my order status?"},
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "AI service unavailable"}
 
 
 def test_chat_quarantines_injected_context_and_escalates(monkeypatch):

@@ -270,6 +270,12 @@ provider quota and are not part of CI.
 - **Hedge validation**: a partially answerable case must state the known facts
   and explicitly disclose the missing information. A response containing only
   the known answer fails even when that answer is grounded.
+- Hedge wording is recognized by a phrase list, not semantic entailment. Adding
+  a marker can change per-case pass/fail, but does not change `groundedness_rate`,
+  which is computed independently by `evaluate_grounding`. Rescoring re-runs
+  the scorer against the current fixed fixtures; it does not preserve prior
+  route-level grounding flags. Compare a rescore with its source only when both
+  used the same context and scoring path.
 
 ### Versioned JSON schema
 
@@ -310,6 +316,11 @@ its stored responses. The original unscored run cannot be recovered; reported
 figures are post-rescoring. Going forward, raw live results are kept immutable.
 Run `python -m evals.run --rescore <raw-result-path>` to write a separate
 `rescored-<source>-<UTC>.json` file; it never replaces its source.
+Rescoring recomputes case fields and aggregate metrics from the stored response
+text and the current evaluation fixtures. If the original run scored answers
+against live route retrieval rather than those fixed fixtures, the rescore is
+not directly comparable to the source metrics; the two context/scoring paths
+must be labeled and interpreted separately.
 
 Rescored schema-version-1 results preserve the standard result fields and add
 `rescored_at` and `rescored_from`; `evaluated_at` remains the original run
@@ -363,3 +374,7 @@ production provider and writes a timestamped `provider-<UTC>.json` file.
   these call sites, and the 15-second Node abort does not explicitly propagate
   a cancellation to Python/provider work; server-side cancellation after a
   client disconnect is not verified here.
+- The retrieved-context filter is a regex heuristic and a fail-safe, not an
+  injection guarantee. It may quarantine legitimate instructional policy text
+  and miss paraphrased attacks; results from a knowledge-base scan must be
+  reported as counts, not as proof that all chunks are safe.

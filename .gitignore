@@ -52,3 +52,6 @@ ai-service/.coverage
 ai-service/coverage.json
 ai-service/coverage.branch.json
 ai-service/htmlcov/
+ai-service/evals/results/live-*.json
+ai-service/evals/results/provider-*.json
+ai-service/evals/results/rescored-*.json

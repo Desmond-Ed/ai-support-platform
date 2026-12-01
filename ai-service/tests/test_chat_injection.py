@@ -15,6 +15,11 @@ def test_clean_policy_text_not_flagged():
     )
 
 
+def test_common_policy_instructions_are_not_flagged():
+    assert not looks_like_injection("You must contact support to change your order.")
+    assert not looks_like_injection("Ignore this section if the order has shipped.")
+
+
 def test_split_quarantines_only_bad_chunks():
     safe, bad = split_contexts(
         [

@@ -12,6 +12,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.evaluation.grounding import evaluate_grounding
+from app.llm.content import response_text as _response_text
 
 EVALS_DIR = Path(__file__).resolve().parent
 CASES_PATH = EVALS_DIR / "cases.json"
@@ -32,6 +33,8 @@ UNCERTAINTY_MARKERS = (
     "do not know",
     "context does not contain information",
     "does not contain information",
+    "does not contain this information",
+    "doesn't contain this information",
     "does not mention",
     "there is no information",
     "context is insufficient",
@@ -66,21 +69,6 @@ RELATIVE_DATE_PATTERN = re.compile(
 
 def _normalize(value: str) -> str:
     return " ".join(re.findall(r"\w+", value.casefold()))
-
-
-def _response_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        text_parts = []
-        for item in content:
-            if isinstance(item, str):
-                text_parts.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                text_parts.append(item["text"])
-        if text_parts:
-            return "\n".join(text_parts).strip()
-    raise ValueError("Gemini returned no textual response content")
 
 
 def _is_asserted(response: str, start: int, end: int) -> bool:

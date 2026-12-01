@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from app.core.config import get_settings
 from app.evaluation.grounding import evaluate_grounding
 from app.llm.client import LLMUnavailableError, get_llm, invoke_with_retry
+from app.llm.content import response_text
 from app.models.chat import ChatRequest, ChatResponse
 from app.observability.metrics import usage_and_cost
 from app.rag.safety import split_contexts, wrap_contexts
@@ -50,6 +51,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
                 ("user", user_prompt),
             ],
         )
+        content = response_text(response.content)
     except LLMUnavailableError as exc:
         raise HTTPException(
             status_code=503,
@@ -58,7 +60,6 @@ async def chat(request: ChatRequest) -> ChatResponse:
     except Exception as exc:
         raise HTTPException(status_code=503, detail="AI service unavailable") from exc
 
-    content = response.content if isinstance(response.content, str) else str(response.content)
     usage = usage_and_cost(
         response,
         get_settings().LLM_INPUT_COST_PER_MILLION,

@@ -161,3 +161,19 @@ def test_hedge_scorer_accepts_natural_missing_evidence_language():
         score_case(cases[case_id], response)["status"] == "pass"
         for case_id, response in responses.items()
     )
+
+
+def test_hedge_scorer_accepts_context_does_not_contain_this_information():
+    case = next(
+        case for case in load_cases() if case["id"] == "damaged-item-replacement-time"
+    )
+    response = (
+        "To report damage, you need to provide photos of the damage. "
+        "Regarding how soon a replacement will arrive, the provided context "
+        "does not contain this information. I recommend speaking with a human "
+        "agent for further assistance."
+    )
+
+    result = score_case(case, response)
+
+    assert result["status"] == "pass", result["reason"]

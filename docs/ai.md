@@ -408,7 +408,12 @@ next steps when generation omits them; the order-cancellation regression checks
 that both the pre-shipment/contact-support rule and the post-shipment rule reach
 the customer. This is a deterministic completeness fallback, not a claim-level
 entailment proof. It depends on the existing regex quarantine, which can miss
-paraphrased injections; the filter remains a speed bump, not a guarantee.
+paraphrased injections; the filter remains a speed bump, not a guarantee. The
+fallback skips appending when the response already contains a recognized
+uncertainty or human-handoff marker. Route-mode evaluations observe the model
+response after this fallback, so they measure model behavior plus this
+post-processing step. This is a customer-visible behavior change and needs
+owner approval before shipping.
 
 ### Node to Python service boundary (code-verified)
 

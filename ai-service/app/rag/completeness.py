@@ -3,14 +3,53 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.evaluation.text import normalized_fact_match, normalized_tokens
+from app.evaluation.text import (
+    normalized_fact_match,
+    normalized_marker_match,
+    normalized_tokens,
+)
 
 _SENTENCE_PATTERN = re.compile(r"(?<=[.!?;])\s+|\n+")
+_UNCERTAINTY_MARKERS = (
+    "not sure",
+    "unsure",
+    "not certain",
+    "do not know",
+    "don't know",
+    "not specified",
+    "not provided",
+    "does not contain",
+    "doesn't contain",
+    "not enough information",
+    "do not have enough information",
+    "do not have verified information",
+    "cannot verify",
+    "unable to verify",
+    "cannot confirm",
+    "insufficient information",
+)
+_HANDOFF_MARKERS = (
+    "human agent",
+    "support agent",
+    "contact support",
+    "contact a human",
+    "ask a human",
+    "ask support",
+    "speak to a human",
+    "speak with support",
+    "reach out to support",
+    "talk to support",
+)
 
 
 def append_uncovered_relevant_sentences(
     question: str, contexts: list[dict[str, Any]], response: str
 ) -> str:
+    if normalized_marker_match(_UNCERTAINTY_MARKERS, response) or normalized_marker_match(
+        _HANDOFF_MARKERS, response
+    ):
+        return response
+
     question_tokens = normalized_tokens(question)
     if len(question_tokens) < 2:
         return response

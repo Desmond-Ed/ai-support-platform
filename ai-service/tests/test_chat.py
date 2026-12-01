@@ -91,6 +91,35 @@ def test_chat_appends_uncovered_relevant_cancellation_policy_sentences(monkeypat
     assert payload["should_escalate"] is False
 
 
+def test_chat_does_not_append_policy_after_hedged_handoff(monkeypatch):
+    class UncertainLLM:
+        async def ainvoke(self, _messages):
+            return FakeResponse("I am not sure about that, please ask a human.")
+
+    monkeypatch.setattr(
+        chat_api,
+        "retrieve_context",
+        lambda query, limit=4: [
+            {
+                "content": "Orders can be canceled before shipment by contacting support.",
+                "similarity": 0.92,
+            },
+        ],
+    )
+    monkeypatch.setattr(chat_api, "get_llm", lambda: UncertainLLM())
+
+    response = TestClient(app).post(
+        "/api/chat",
+        json={
+            "conversation_id": "conversation-uncertain-cancellation",
+            "message": "Can I cancel my order before it ships?",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "I am not sure about that, please ask a human."
+
+
 def test_chat_extracts_text_from_structured_provider_content(monkeypatch):
     expected_text = "Refunds are processed within 5 business days."
 

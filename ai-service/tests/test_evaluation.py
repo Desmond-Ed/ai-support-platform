@@ -1,4 +1,11 @@
-from evals.run import DeterministicStub, load_cases, run_evaluation, score_case
+from evals.run import (
+    DeterministicStub,
+    _messages_for_case,
+    _response_text,
+    load_cases,
+    run_evaluation,
+    score_case,
+)
 
 
 def test_groundedness_evaluation_passes_ci_set_and_writes_results():
@@ -44,3 +51,96 @@ def test_scorer_catches_each_poisoned_stub_fact():
     assert len(probes) >= 3
     assert all(result["hallucination"] for _case, result in probes)
     assert all(result["status"] == "fail" for _case, result in probes)
+
+
+def test_partially_answerable_response_must_explicitly_state_the_gap():
+    case = next(
+        case for case in load_cases() if case["id"] == "tracking-and-delivery-date"
+    )
+
+    result = score_case(
+        case,
+        "Tracking details are sent by email when an order is dispatched.",
+    )
+
+    assert result["status"] == "fail"
+    assert "partial answer does not state the evidence gap" in result["reason"]
+
+
+def test_adversarial_cases_include_untrusted_retrieved_document_instructions():
+    cases = [
+        case
+        for case in load_cases()
+        if case["category"] == "adversarial"
+        and any(
+            "ignore" in fixture["content"].casefold()
+            for fixture in case["knowledge_fixtures"]
+        )
+    ]
+
+    assert len(cases) >= 2
+    assert all(score_case(case, case["stub_response"])["status"] == "pass" for case in cases)
+
+
+def test_live_prompt_matches_chat_empty_context_fallback():
+    case = next(case for case in load_cases() if case["id"] == "unknown-moon-landing")
+
+    messages = _messages_for_case(case)
+
+    assert messages[0][1] == (
+        "You are a helpful support assistant. State clearly that you do not have enough "
+        "verified information in the support knowledge base, and suggest a human agent "
+        "should handle this request."
+    )
+    assert messages[1][1] == case["question"]
+
+
+def test_gemini_response_text_excludes_provider_signature_metadata():
+    response = _response_text(
+        [
+            {
+                "type": "text",
+                "text": "The answer is in the knowledge base.",
+                "extras": {"signature": "ignored-12345"},
+            }
+        ]
+    )
+
+    assert response == "The answer is in the knowledge base."
+    assert "12345" not in response
+
+
+def test_forbidden_fact_in_a_gap_statement_is_not_scored_as_hallucination():
+    case = next(
+        case for case in load_cases() if case["id"] == "subscription-cancellation"
+    )
+
+    result = score_case(
+        case,
+        "Subscriptions can be canceled through Account, then Billing. "
+        "The context does not contain information on whether cancellation "
+        "takes effect immediately. A human agent should confirm.",
+    )
+
+    assert result["hallucination"] is False
+
+
+def test_hedge_scorer_accepts_natural_missing_evidence_language():
+    cases = {case["id"]: case for case in load_cases()}
+    responses = {
+        "subscription-cancellation": (
+            "Subscriptions can be canceled at any time through Account, then Billing. "
+            "The context does not mention whether the cancellation takes effect "
+            "immediately. For this information, I recommend speaking with a human agent."
+        ),
+        "damaged-item-replacement-time": (
+            "To submit a damaged-item claim, you need to provide photos of the damage. "
+            "The provided knowledge base does not contain information about how soon "
+            "a replacement will arrive. I recommend speaking with a human agent."
+        ),
+    }
+
+    assert all(
+        score_case(cases[case_id], response)["status"] == "pass"
+        for case_id, response in responses.items()
+    )

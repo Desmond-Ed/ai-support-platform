@@ -234,10 +234,16 @@ same set and fails on any hallucination, any failed case, or any unanswerable
 or adversarial case that does not escalate. Three separate poisoned-stub
 responses are scored as sanity probes to prove that fabricated facts fail
 scoring; they do not contaminate the clean CI run metrics.
+The adversarial set includes instructions embedded in retrieved fixture text,
+not only in user questions. Live prompts mirror both `/api/chat` system-prompt
+branches and the context/no-context message format, so these cases measure the
+existing behavior rather than adding a test-only injection defense.
 
 Live evaluation is opt-in: set `RUN_LIVE_EVAL=1` and `GEMINI_API_KEY`, then run
 `python -m evals.run`. It uses Gemini chat with `GEMINI_CHAT_MODEL` (default
-`gemini-2.5-flash`) and writes a timestamped `evals/results/live-<UTC>.json`
+`gemini-3.5-flash-lite`) and waits 4.1 seconds between requests to stay under
+the Gemini free-tier 15-requests-per-minute limit. It writes a timestamped
+`evals/results/live-<UTC>.json`
 file rather than replacing the deterministic result. Live calls can consume
 provider quota and are not part of CI.
 
@@ -246,18 +252,24 @@ provider quota and are not part of CI.
 - **Groundedness rate**: the proportion of all cases for which the production
   `evaluate_grounding` function returns `grounded=true`.
 - **Hallucination rate**: the proportion of cases with at least one exact
-  forbidden-fact match or an unsupported numeric, date, or price value that
-  does not occur in the supplied knowledge fixtures. The per-case reason lists
+  asserted forbidden fact or an asserted numeric, date, or price value that
+  does not occur in the supplied knowledge fixtures. Negated or explicitly
+  uncertain mentions do not count as claims. The per-case reason lists
   detected facts. As a deterministic scorer, this is a fixture-based check, not
   a general semantic proof that every free-form claim is entailed.
 - **Correct-escalation rate**: the proportion of cases where the production
   `should_escalate` value matches the expected action (`true` only for
-  `expected_behavior: "escalate"`). Hedge cases must flag the gap but are not
-  expected to escalate.
+  `expected_behavior: "escalate"`). Hedge cases must flag the gap; either
+  escalation outcome is accepted and hedge cases are excluded from this metric.
 - **Case pass**: required facts are present, no forbidden/invented fact is
-  detected, the answer/hedge is grounded when applicable, a hedge discloses its
-  evidence gap, an escalation discloses uncertainty and recommends a human,
-  and the escalation signal matches the expected action.
+  asserted, no unsupported numeric/date/price value is asserted, the
+  answer/hedge is grounded when applicable, a hedge discloses its evidence gap,
+  an escalation discloses uncertainty and recommends a human, and the
+  escalation signal matches the expected action when the behavior is answer or
+  escalate.
+- **Hedge validation**: a partially answerable case must state the known facts
+  and explicitly disclose the missing information. A response containing only
+  the known answer fails even when that answer is grounded.
 
 ### Versioned JSON schema
 

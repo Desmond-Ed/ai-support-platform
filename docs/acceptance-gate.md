@@ -1,6 +1,8 @@
-# Phase 14 Final Acceptance Gate (PROPOSED, not yet owner-approved)
+# Phase 14 Final Acceptance Gate
 
-Status: PROPOSED. Becomes the gate only when the owner approves it in a PR comment.
+Status: APPROVED. Owner approval was recorded in PR #15:
+https://github.com/Desmond-Ed/ai-support-platform/pull/15#issuecomment-7334834259
+
 Each item needs evidence (command output or file:line) and a result of PASS, FAIL or UNVERIFIED.
 
 1. Stack conformance: only the approved stack is used. Any deviation (for example Render or Neon instead of Railway) is owner-approved and recorded in the docs.

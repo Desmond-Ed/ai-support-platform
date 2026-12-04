@@ -462,14 +462,15 @@ owner approval before shipping.
   independent scaling boundaries, not evidence that production autoscaling or
   any particular replica count is configured; the repository does not specify
   those deployment settings.
-- **Limits:** there is no shared application-side rate limiter or circuit
-  breaker around chat calls. Provider retries may increase provider usage, and
-  horizontal replicas share provider quotas. PostgreSQL/pgvector capacity,
-  Redis availability, and provider rate limits therefore remain external
-  bottlenecks. Python has no explicit route/provider timeout configured in
-  these call sites, and the 15-second Node abort does not explicitly propagate
-  a cancellation to Python/provider work; server-side cancellation after a
-  client disconnect is not verified here.
+- **Limits:** Node enforces per-instance in-memory HTTP rate limiting on `/api`
+  and `/api/auth`, but there is no distributed Redis-backed rate limiter shared
+  across horizontal replicas and no circuit breaker around chat calls. Provider
+  retries may increase provider usage, and horizontal replicas share provider
+  quotas. PostgreSQL/pgvector capacity, Redis availability, and provider rate
+  limits therefore remain external bottlenecks. Python has no explicit
+  route/provider timeout configured in these call sites, and the 15-second Node
+  abort does not explicitly propagate a cancellation to Python/provider work;
+  server-side cancellation after a client disconnect is not verified here.
 - The retrieved-context filter is a regex heuristic and a fail-safe, not an
   injection guarantee. It may quarantine legitimate instructional policy text
   and miss paraphrased attacks; results from a knowledge-base scan must be

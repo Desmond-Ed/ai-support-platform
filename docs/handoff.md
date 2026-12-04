@@ -102,10 +102,11 @@ paid provider credentials are needed.
   development accounts.
 - Non-breaking `npm audit fix` was applied to `backend` and `frontend` on
   `phase14-hardening`:
-  - Backend production dependencies: 0 critical, 3 high (all transitive via
-    `effect` <=3.22.0 -> `@prisma/config` -> `prisma` CLI, whose only npm-suggested
-    fix is a breaking downgrade to `prisma@6.12.0`). Full backend tree adds
-    3 moderate dev advisories (`@vitest/mocker` -> `vitest` -> `@vitest/coverage-v8`).
+  - Backend dependencies (production and dev): 0 critical, 0 moderate, 3 high
+    (all transitive via `effect` <=3.22.0 -> `@prisma/config` -> `prisma` CLI,
+    whose only npm-suggested fix is a breaking downgrade to `prisma@6.12.0`).
+    `@prisma/client`, `@prisma/adapter-pg`, and `prisma` are aligned on `7.10.1`,
+    and `vitest` / `@vitest/coverage-v8` are aligned on `4.1.12`.
   - Frontend dependencies: 0 critical, 3 high (all transitive via `ws` ->
     `engine.io-client` -> `socket.io-client`, whose only npm-suggested fix is a
     breaking downgrade to `socket.io-client@4.2.0`; `ws` is Node-only and not

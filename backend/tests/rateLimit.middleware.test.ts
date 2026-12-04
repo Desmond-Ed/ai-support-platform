@@ -85,11 +85,11 @@ describe('rateLimit middleware', () => {
     expect((await request(app).get('/ping').set('X-Forwarded-For', '203.0.113.3')).status).toBe(200);
   });
 
-  it('exempts /api/health and /api/auth/logout, enforces /api/auth and /api limits, and returns 413/400 for oversized or malformed JSON', async () => {
+  it('exempts /api/health and /api/auth/logout, isolates /api/auth headers/quota from /api, and returns 413/400 for oversized or malformed JSON', async () => {
     const app = createApp({
       enableRateLimit: true,
       rateLimitWindowMs: 60_000,
-      rateLimitApiMax: 10,
+      rateLimitApiMax: 2,
       rateLimitAuthMax: 2,
     });
 
@@ -99,15 +99,36 @@ describe('rateLimit middleware', () => {
       expect(health.status).toBe(200);
     }
 
-    // Auth endpoints enforce the stricter auth budget.
-    expect((await request(app).post('/api/auth/login').send({})).status).toBe(200);
-    expect((await request(app).post('/api/auth/login').send({})).status).toBe(200);
+    // Auth endpoints enforce their dedicated budget and preserve RateLimit-Limit headers.
+    const firstLogin = await request(app).post('/api/auth/login').send({});
+    expect(firstLogin.status).toBe(200);
+    expect(firstLogin.headers['ratelimit-limit']).toBe('2');
+    expect(firstLogin.headers['ratelimit-remaining']).toBe('1');
+
+    const secondLogin = await request(app).post('/api/auth/login').send({});
+    expect(secondLogin.status).toBe(200);
+    expect(secondLogin.headers['ratelimit-remaining']).toBe('0');
+
     expect((await request(app).post('/api/auth/login').send({})).status).toBe(429);
 
-    // Logout is skipped by the auth rate limiter so users can still sign out.
-    expect((await request(app).post('/api/auth/logout')).status).toBe(204);
+    // Auth traffic did not consume the general /api bucket.
+    expect((await request(app).get('/api/ping')).status).toBe(200);
+    expect((await request(app).get('/api/ping')).status).toBe(200);
+    expect((await request(app).get('/api/ping')).status).toBe(429);
 
-    // Malformed JSON returns 400 instead of 500.
+    // Logout and health remain accessible even after both /api/auth and /api buckets are exhausted.
+    expect((await request(app).post('/api/auth/logout')).status).toBe(204);
+    expect((await request(app).get('/api/health')).status).toBe(200);
+
+    // Rate-limited request is rejected before body parsing even with oversized JSON.
+    const huge = 'x'.repeat(1_100_000);
+    const limitedBeforeParse = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ padding: huge }));
+    expect(limitedBeforeParse.status).toBe(429);
+
+    // Malformed JSON on an allowed route returns 400 instead of 500.
     const malformed = await request(app)
       .post('/api/auth/logout')
       .set('Content-Type', 'application/json')
@@ -117,8 +138,7 @@ describe('rateLimit middleware', () => {
       error: { message: 'Invalid JSON payload' },
     });
 
-    // Oversized JSON (> 1mb) returns 413 instead of 500.
-    const huge = 'x'.repeat(1_100_000);
+    // Oversized JSON (> 1mb) on an allowed route returns 413 instead of 500.
     const oversized = await request(app)
       .post('/api/auth/logout')
       .set('Content-Type', 'application/json')

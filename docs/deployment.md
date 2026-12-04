@@ -262,6 +262,10 @@ services.
 | `DATABASE_URL_UNPOOLED` | migrations only | Direct Neon URL. Read by `prisma.config.ts`. |
 | `REDIS_URL` | yes | `rediss://` for TLS providers. |
 | `AI_SERVICE_URL` | yes | Public Render URL of the AI service. |
+| `KNOWLEDGE_INGESTION_ATTEMPTS` | no | BullMQ ingestion attempts (`1`–`4`, default `4`). |
+| `RATE_LIMIT_WINDOW_MS` | no | Per-instance rate-limit window in ms (default `60000`). |
+| `RATE_LIMIT_API_MAX` | no | Max requests per IP per window on `/api` excluding `/health` and `/auth/*` (default `300`). |
+| `RATE_LIMIT_AUTH_MAX` | no | Max requests per IP per window on `/api/auth` excluding `/logout` (default `30`). |
 | `CORS_ORIGIN` | yes | Comma-separated Vercel origins. Used by REST and Socket.IO. |
 | `JWT_ACCESS_SECRET` | yes | Long random value. |
 | `JWT_REFRESH_SECRET` | yes | Different long random value. |

@@ -34,10 +34,6 @@ export function createApp(options: CreateAppOptions = {}): Express {
       credentials: true, // required for httpOnly refresh-token cookie
     }),
   );
-  app.use(compression());
-  app.use(express.json({ limit: '1mb' }));
-  app.use(cookieParser());
-  app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
   const enableRateLimit = options.enableRateLimit ?? env.NODE_ENV !== 'test';
   if (enableRateLimit) {
@@ -57,10 +53,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
         windowMs,
         max: options.rateLimitApiMax ?? env.RATE_LIMIT_API_MAX,
         keyPrefix: 'api',
-        skip: (req) => req.path === '/health',
+        skip: (req) =>
+          req.path === '/health' || req.path === '/auth' || req.path.startsWith('/auth/'),
       }),
     );
   }
+
+  app.use(compression());
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+  app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
   app.use('/api', router);
 

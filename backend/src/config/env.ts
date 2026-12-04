@@ -17,6 +17,10 @@ const envSchema = z.object({
   AI_SERVICE_URL: z.string().url().default('http://localhost:8000'),
   KNOWLEDGE_INGESTION_ATTEMPTS: z.coerce.number().int().min(1).max(4).default(4),
 
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+  RATE_LIMIT_API_MAX: z.coerce.number().int().min(1).default(300),
+  RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).default(30),
+
   CORS_ORIGIN: z.string().default('http://localhost:8080,http://localhost:5173'),
 });
 

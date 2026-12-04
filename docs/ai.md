@@ -171,6 +171,14 @@ restored when the socket/Redis connection recovers.
   Automatic retries reuse the deterministic job ID, so they cannot double-create
   chunks concurrently. Manual retry remains Node-owned and still requires the
   document to be `FAILED`.
+- A Node-owned periodic reconciliation sweep (`startKnowledgeReconciliationSweep`,
+  default every 5 minutes with a 15-minute staleness threshold) inspects
+  unfinished `PENDING`/`PROCESSING` documents, preserves rows whose BullMQ job
+  is still active/waiting/delayed, and conditionally marks rows `FAILED`
+  (matching `ingestionAttempt` and `updatedAt <= cutoff`) when the job was lost
+  or terminated before updating the database. This prevents documents from
+  remaining stuck indefinitely after worker crashes or Redis restarts without
+  requiring a new queue or schema change.
 
 ## Handoff and degraded behavior
 

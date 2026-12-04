@@ -19,10 +19,119 @@ export function knowledgeIngestionJobId(documentId: string, attempt: number): st
     : `knowledge-document-${documentId}-retry-${attempt}`;
 }
 
+const ACTIVE_JOB_STATES = new Set([
+  'active',
+  'waiting',
+  'delayed',
+  'prioritized',
+  'waiting-children',
+]);
+
+const DEFAULT_RECONCILE_MAX_AGE_MS = 15 * 60 * 1000;
+const DEFAULT_RECONCILE_INTERVAL_MS = 5 * 60 * 1000;
+const DEFAULT_RECONCILE_LIMIT = 50;
+
+export interface KnowledgeReconciliationSummary {
+  checked: number;
+  reconciled: number;
+  skippedActive: number;
+  errors: number;
+}
+
 export async function getKnowledgeIngestionJobState(jobId: string): Promise<string | null> {
   const job = await knowledgeIngestionQueue.getJob(jobId);
   if (!job) return null;
   return job.getState();
+}
+
+export async function reconcileStuckKnowledgeDocuments(options?: {
+  maxAgeMs?: number;
+  now?: Date;
+  limit?: number;
+}): Promise<KnowledgeReconciliationSummary> {
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_RECONCILE_MAX_AGE_MS;
+  const now = options?.now ?? new Date();
+  const limit = options?.limit ?? DEFAULT_RECONCILE_LIMIT;
+  const cutoff = new Date(now.getTime() - maxAgeMs);
+
+  const candidates = await KnowledgeDocumentRepository.findStaleUnfinished(cutoff, limit);
+  const summary: KnowledgeReconciliationSummary = {
+    checked: candidates.length,
+    reconciled: 0,
+    skippedActive: 0,
+    errors: 0,
+  };
+
+  for (const doc of candidates) {
+    try {
+      const jobId = knowledgeIngestionJobId(doc.id, doc.ingestionAttempt);
+      const jobState = await getKnowledgeIngestionJobState(jobId);
+
+      if (jobState && ACTIVE_JOB_STATES.has(jobState)) {
+        summary.skippedActive += 1;
+        continue;
+      }
+
+      const reason =
+        jobState === null
+          ? 'Ingestion job was lost before completion; marked failed by reconciliation sweep'
+          : `Ingestion job ended in state "${jobState}" while document remained ${doc.status}; marked failed by reconciliation sweep`;
+
+      const updated = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+        doc.id,
+        doc.ingestionAttempt,
+        cutoff,
+        reason,
+      );
+
+      if (updated.count > 0) {
+        summary.reconciled += 1;
+        logger.warn('Reconciled stuck knowledge ingestion document to FAILED', {
+          documentId: doc.id,
+          ingestionAttempt: doc.ingestionAttempt,
+          previousStatus: doc.status,
+          jobState,
+        });
+      }
+    } catch (error) {
+      summary.errors += 1;
+      logger.error('Failed to reconcile stale knowledge document', {
+        documentId: doc.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return summary;
+}
+
+export function startKnowledgeReconciliationSweep(options?: {
+  intervalMs?: number;
+  maxAgeMs?: number;
+}): { stop: () => void } {
+  const intervalMs = options?.intervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_RECONCILE_MAX_AGE_MS;
+  let inFlight = false;
+
+  const timer = setInterval(() => {
+    if (inFlight) return;
+    inFlight = true;
+    void reconcileStuckKnowledgeDocuments({ maxAgeMs })
+      .catch((error) => {
+        logger.error('Knowledge reconciliation sweep failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        inFlight = false;
+      });
+  }, intervalMs);
+
+  timer.unref();
+
+  return {
+    stop: () => clearInterval(timer),
+  };
 }
 
 export function startKnowledgeIngestionWorker(): void {

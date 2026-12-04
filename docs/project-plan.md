@@ -165,37 +165,36 @@
 - BullMQ ingestion now uses 4 attempts with exponential backoff, communicates
   attempt state to Python, writes `FAILED` only on the final attempt, and
   reconciles a still-unfinished document if the final HTTP attempt is aborted.
+- Node-owned periodic reconciliation sweep marks stale `PENDING`/`PROCESSING`
+  knowledge documents `FAILED` when their BullMQ job is missing or terminal.
+- Topic classification BullMQ job ID uses colon-free `classify-<conversationId>`
+  format so BullMQ v6 accepts it cleanly.
+- Per-instance HTTP rate limiting protects `/api` and `/api/auth` (exempting
+  `/api/health` and `/api/auth/logout`), JSON payloads are capped at `1mb` with
+  explicit `413`/`400` responses, and non-breaking `npm audit fix` advisories in
+  backend and frontend are remediated.
 
 ## Remaining next
 
-1. Configure hosted deployment secrets, external tracing, and durable cost
-   aggregation.
-2. Extend CI beyond Chromium to cross-browser runs if the product requires it.
-3. Consider a periodic reconciliation sweep for jobs lost before the final
-   failure handler runs (BullMQ owns retries and Node exposes manual retry).
+1. Decide and implement in-memory frontend access-token handling (removing
+   `localStorage` token persistence to satisfy Phase 14 Acceptance Gate item 4;
+   touches auth refresh hydration and E2E login helpers).
+2. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
+   secrets, and verify live TLS handshakes and Redis `noeviction`.
+3. Add external tracing and durable cost aggregation (Phase 15).
+4. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 
 ## Phase validation record
 
-- Backend: 70 Vitest tests passed; TypeScript build and ESLint passed.
-- Backend integration: 11 database-backed tests passed against isolated
-  PostgreSQL.
-- AI service: 29 pytest tests passed, 1 skipped (the opt-in DB test); Ruff
-  passed. The skipped database-backed retrieval test passed separately with the
-  isolated database.
+- Backend: 21 test files / 168 Vitest tests passed (`74.69%` stmts, `61.25%`
+  branch, `64.89%` funcs, `74.93%` lines); TypeScript build, `typecheck:seed`,
+  and ESLint (0 errors, 0 warnings) passed on `phase14-hardening`.
+- Backend integration: DB-backed tests previously passed on `main` / CI; not
+  re-run in this branch pass.
+- AI service: 96 pytest tests passed, 1 skipped (opt-in pgvector DB test) with
+  `90.26%` combined coverage; Ruff passed.
 - Frontend: TypeScript/Vite build and ESLint passed.
-- Latest E2E validation after the audit fixes: 37 Playwright tests passed with
-  4 workers.
-- Earlier repeatability evidence, from before those later audit fixes: 74
-  Playwright tests passed with `--repeat-each=2` and 4 workers. That run does not
-  cover the subsequent fixes.
-- Migration: clean apply of all three migrations passed; the moderation
-  migration was also applied over a legacy document row and preserved data.
-- The two bounded follow-up tasks (initial enqueue-failure guard and ticket
-  transaction integration tests) passed Astra audit. This is not full-phase
-  independent audit approval.
-- Hosted GitHub Actions run `40545993649` passed all five jobs on PR #1
-  (frontend, backend, backend integration, AI service, E2E). Post-merge `main`
-  run `40590896540` also passed all five jobs.
+- E2E: previously passed on `main` / CI; not re-run on `phase14-hardening` yet.
 - Deployment preparation is implemented, but no hosted Render/Neon/Vercel
   deployment has been executed yet.
 

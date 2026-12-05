@@ -2,7 +2,7 @@
 
 - **Branch**: `phase14-hardening` (branched from `audit/baseline`)
 - **Date**: 2026-12-05
-- **Status**: All cross-review merge conditions (`CR-01`, `CR-02`, `CR-07`, `CR-10`) plus recommended findings (`CR-03`–`CR-06`, `CR-08`, `CR-09`, `CR-11` documentation) addressed and verified; ready for final `/cross-review` sign-off on this hardening slice. Full Phase 14 Acceptance Gate still has open owner-decision items (`CR-11` risk-acceptance sign-off, `CR-13` `localStorage` token removal, hosted deploy).
+- **Status**: All cross-review merge conditions (`CR-01`, `CR-02`, `CR-07`, `CR-10`), recommended findings (`CR-03`–`CR-06`, `CR-08`, `CR-09`), and **CR-13** (Phase 14 Gate item 4: no browser-storage tokens) addressed and verified end-to-end; pushed to `origin/phase14-hardening` for PR/CI verification. Remaining Phase 14 Acceptance Gate items: CR-11 owner risk-acceptance sign-off and hosted deploy verification.
 
 ## Doc vs. Code Discrepancies Found at Start
 
@@ -33,9 +33,12 @@
    - Added a 30-second `.unref()`-ed initial delayed startup sweep (cleared on `stop()`) to `startKnowledgeReconciliationSweep`.
 6. **`4507826` — Add PostgreSQL integration test for stale ingestion reconciliation**
    - Added `knowledge ingestion stale reconciliation persistence` in `backend/tests/integration/operations.integration.ts` verifying `findStaleUnfinished`, attempt/cutoff guards, transactional `FAILED` transition + system audit row, and idempotent re-run against real PostgreSQL.
-7. **Docs alignment and polish (`151012e`, `f5b848a`, `0eb5eff`, `bf13440`)**
-   - Updated `docs/handoff.md`, `docs/project-plan.md`, `docs/ai.md`, `docs/deployment.md`, and this report.
-   - `bf13440` addressed R2-01..R2-03: matched `/^\/api\/knowledge\/?$/` (trailing slash), bumped the route-scoped knowledge JSON parser cap to `2.5mb`, and exported/tested `createChatMessageRateLimiter` directly.
+8. **In-memory frontend auth + httpOnly refresh-cookie hydration (CR-13, Phase 14 Gate item 4)**
+   - Removed all `localStorage` reads/writes from `frontend/src/App.tsx`; access tokens now live in React state only.
+   - Added single-flight `api.restoreSession()` in `frontend/src/services/api.ts` (`POST /api/auth/refresh` -> `GET /api/users/me`, deduplicated against React StrictMode double-mount so rotation never triggers reuse revocation).
+   - Updated `backend/src/utils/cookies.ts` to use `sameSite: 'none'` with `secure: true` in production (for Vercel/Render cross-site HTTPS) and `sameSite: 'lax'` locally.
+   - Updated `e2e/support/fixtures.ts` and `e2e/auth.spec.ts` to assert zero `localStorage`/`sessionStorage` entries on login, reload, and logout; verified all `39/39` Playwright E2E tests pass.
+   - Updated test label in `backend/tests/rateLimit.middleware.test.ts:154` (`F-FINAL-01`).
 
 ## Files Touched
 
@@ -85,7 +88,7 @@
 - **CR-10 (`medium`, merge blocker)**: Added PostgreSQL stale-reconciliation persistence test (`4507826`), ran `npm run test:integration` (`29/29` pass), AI pgvector test (`1/1` pass), and Playwright E2E (`39/39` pass) with live Redis proof of completed `classify-<uuid>` jobs.
 - **CR-11 (`medium`, Phase 14 gate)**: Documented exploitability analysis and revisit criteria for the 6 breaking-only transitive advisories (`prisma -> effect`, `socket.io-client -> ws`) in `docs/handoff.md` and below; awaiting owner risk-acceptance sign-off.
 - **CR-12 (`low`, pre-existing)**: Noted — Python ingestion status write (`knowledge.py:113-120`) is documented in `docs/ai.md:105-129`; moving status writes to Node or adding an explicit exception line in `AGENTS.md` remains an owner policy choice.
-- **CR-13 (`high` for Phase 14 gate, non-blocking for this slice)**: `frontend/src/App.tsx` still stores `accessToken` in `localStorage`; awaiting owner confirmation before modifying auth refresh hydration and E2E fixtures.
+- **CR-13 (`high` for Phase 14 gate)**: **Resolved** — removed all `localStorage` token storage from `frontend/src/App.tsx`, added single-flight `api.restoreSession()` in `frontend/src/services/api.ts`, set production `sameSite: 'none'` in `backend/src/utils/cookies.ts`, updated E2E auth fixtures/specs to assert empty `localStorage`/`sessionStorage`, and verified `39/39` Playwright E2E tests pass.
 
 ## Pending Risk Acceptance (CR-11 — Awaiting Owner Sign-Off)
 
@@ -95,4 +98,4 @@
 ## Still Unverified
 
 1. **Hosted deployment (Phase 14 Acceptance Gate item 18)**: Render/Neon/Vercel/Aiven Valkey deployment, production secrets, Render `TRUST_PROXY` hop count (`req.ip` vs `X-Forwarded-For`), live TLS handshakes, and Aiven Valkey `maxmemory-policy=noeviction` remain unverified against provider accounts.
-2. **Owner decisions**: Sign-off on CR-11 risk acceptance, CR-12 (`AGENTS.md` vs `docs/ai.md` ingestion status write exception), and CR-13 (`localStorage` token removal + refresh-cookie hydration refactor).
+2. **Owner decisions**: Sign-off on CR-11 risk acceptance and CR-12 (`AGENTS.md` vs `docs/ai.md` ingestion status write exception).

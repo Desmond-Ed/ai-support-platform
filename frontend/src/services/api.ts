@@ -185,7 +185,40 @@ function queryString(params: Record<string, string | number | undefined>): strin
   return encoded ? `?${encoded}` : '';
 }
 
+// Deduplicate concurrent session-restore calls (for example under React StrictMode
+// double-mount) so refresh-token rotation never triggers reuse detection.
+let pendingSessionRestore: Promise<AuthResponse | null> | null = null;
+
 export const api = {
+  restoreSession: (): Promise<AuthResponse | null> => {
+    if (pendingSessionRestore) return pendingSessionRestore;
+    pendingSessionRestore = (async () => {
+      const refreshResponse = await fetch(`${apiUrl}/api/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!refreshResponse.ok) {
+        return null;
+      }
+      const { accessToken } = (await refreshResponse.json()) as { accessToken: string };
+      if (!accessToken) return null;
+
+      const meResponse = await fetch(`${apiUrl}/api/users/me`, {
+        credentials: 'include',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      if (!meResponse.ok) {
+        return null;
+      }
+      const { user } = (await meResponse.json()) as { user: AuthResponse['user'] };
+      return { accessToken, user };
+    })().finally(() => {
+      pendingSessionRestore = null;
+    });
+    return pendingSessionRestore;
+  },
   logout: async () => {
     const response = await fetch(`${apiUrl}/api/auth/logout`, {
       method: 'POST',

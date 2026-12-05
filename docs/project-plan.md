@@ -179,20 +179,21 @@
   normalization, fail-closed capacity protection, configurable `TRUST_PROXY`,
   100kb global / 2.5mb `POST /api/knowledge` JSON payload limits, and
   non-breaking `npm audit fix` remediation.
+- Frontend access tokens are stored in memory only (no `localStorage` or
+  `sessionStorage`), rehydrating across reloads via single-flight
+  `POST /api/auth/refresh` + `GET /api/users/me` over the `httpOnly` refresh
+  cookie (Phase 14 Acceptance Gate item 4).
 
 ## Remaining next
 
-1. Decide and implement in-memory frontend access-token handling (removing
-   `localStorage` token persistence to satisfy Phase 14 Acceptance Gate item 4;
-   touches auth refresh hydration and E2E login helpers).
-2. Sign off on risk acceptance for the 6 remaining breaking-only transitive
+1. Sign off on risk acceptance for the 6 remaining breaking-only transitive
    advisories (`prisma -> effect`, `socket.io-client -> ws`) or schedule major
    upgrades.
-3. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
+2. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
    secrets, verify Render `TRUST_PROXY` hop count, live TLS handshakes, and
    Redis `noeviction`.
-4. Add external tracing and durable cost aggregation (Phase 15).
-5. Extend CI beyond Chromium to cross-browser runs if the product requires it.
+3. Add external tracing and durable cost aggregation (Phase 15).
+4. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 
 ## Phase validation record
 

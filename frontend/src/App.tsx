@@ -1,13 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AgentQueueAnalytics, type AnalyticsOverview, type Notification, type Ticket } from './services/api';
 import { createSocket } from './services/socket';
 import { CustomerChat } from './components/CustomerChat';
 import { OperationsDashboard } from './components/admin/OperationsDashboard';
 
 function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('accessToken') || '');
-  const [role, setRole] = useState(() => localStorage.getItem('userRole') || '');
-  const [userId, setUserId] = useState(() => localStorage.getItem('userId') || '');
+  // Access token lives in memory only (never localStorage/sessionStorage);
+  // reloads rehydrate via the httpOnly refresh-token cookie.
+  const [token, setToken] = useState('');
+  const [role, setRole] = useState('');
+  const [userId, setUserId] = useState('');
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const sessionVersionRef = useRef(0);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -21,6 +25,33 @@ function App() {
   const [priority, setPriority] = useState<Ticket['priority']>('MEDIUM');
   const [isCreatingTicket, setIsCreatingTicket] = useState(false);
   const [isSocketConnected, setIsSocketConnected] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const versionAtStart = sessionVersionRef.current;
+
+    api.restoreSession()
+      .then((session) => {
+        if (!active || sessionVersionRef.current !== versionAtStart) return;
+        if (session) {
+          setToken(session.accessToken);
+          setRole(session.user.role);
+          setUserId(session.user.id);
+        }
+      })
+      .catch(() => {
+        // Anonymous visitors or expired cookies stay signed out cleanly.
+      })
+      .finally(() => {
+        if (active && sessionVersionRef.current === versionAtStart) {
+          setIsRestoringSession(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!token) return;
@@ -78,12 +109,11 @@ function App() {
 
     try {
       const response = await api.login(email.trim(), password);
-      localStorage.setItem('accessToken', response.accessToken);
-      localStorage.setItem('userRole', response.user.role);
-      localStorage.setItem('userId', response.user.id);
+      sessionVersionRef.current += 1;
       setToken(response.accessToken);
       setRole(response.user.role);
       setUserId(response.user.id);
+      setIsRestoringSession(false);
       setPassword('');
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Unable to sign in');
@@ -93,18 +123,18 @@ function App() {
   }
 
   async function logout() {
+    sessionVersionRef.current += 1;
     try {
       await api.logout();
     } catch {
       // The local session is still cleared so a network failure cannot trap the user.
     }
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('userRole');
-    localStorage.removeItem('userId');
     setToken('');
     setRole('');
     setUserId('');
+    setIsRestoringSession(false);
     setOverview(null);
+    setAgentQueue(null);
     setNotifications([]);
     setTickets([]);
     setIsSocketConnected(false);
@@ -159,6 +189,7 @@ function App() {
     <main
       data-testid="app-shell"
       data-authenticated={token ? 'true' : 'false'}
+      data-session-ready={isRestoringSession ? 'false' : 'true'}
       data-role={role || 'anonymous'}
       data-socket-connected={isSocketConnected ? 'true' : 'false'}
       className={`min-h-screen px-6 py-10 ${role === 'CUSTOMER' ? 'bg-ground text-ink' : 'bg-slate-950 text-slate-100'}`}

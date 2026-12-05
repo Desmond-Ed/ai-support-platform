@@ -56,27 +56,40 @@ test.describe('Authentication', () => {
     await expect(page.getByText('Invalid email or password')).toBeVisible();
   });
 
-  test('a confirmed customer session survives a page reload', async ({ page, request }) => {
+  test('a confirmed customer session survives a page reload without browser storage', async ({ page }) => {
     await loginSeeded(page, 'CUSTOMER');
-    const tokenBeforeReload = await page.evaluate(() => localStorage.getItem('accessToken'));
+
+    const refreshResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/auth/refresh') && response.request().method() === 'POST',
+    );
+    const meResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/users/me') && response.request().method() === 'GET',
+    );
 
     await reloadWithSession(page, 'CUSTOMER');
 
-    const tokenAfterReload = await page.evaluate(() => localStorage.getItem('accessToken'));
-    expect(tokenAfterReload).toBe(tokenBeforeReload);
+    expect((await refreshResponse).status()).toBe(200);
+    expect((await meResponse).status()).toBe(200);
+
+    const browserStorage = await page.evaluate(() => ({
+      localKeys: Object.keys(localStorage),
+      sessionKeys: Object.keys(sessionStorage),
+    }));
+    expect(browserStorage).toEqual({ localKeys: [], sessionKeys: [] });
     await expect(page.getByText('Create a support ticket')).toBeVisible();
     await expect(page.getByTestId('customer-chat')).toBeVisible();
-
-    const me = await request.get(`${BACKEND_URL}/api/users/me`, {
-      headers: { Authorization: `Bearer ${tokenAfterReload}` },
-    });
-    expect(me.status()).toBe(200);
   });
 
-  test('sign out calls the logout API and clears the local session', async ({ page }) => {
+  test('sign out calls the logout API and clears the cookie-backed session', async ({ page }) => {
     await loginSeeded(page, 'CUSTOMER');
     await logout(page);
     await expect(page.getByText('Sign in to load live operations data')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-session-ready', 'true');
+    await expectSignedOut(page);
   });
 
   test('server rejects customer access to agent and admin operations', async ({ request }) => {

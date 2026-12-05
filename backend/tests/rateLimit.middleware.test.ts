@@ -151,7 +151,7 @@ describe('rateLimit middleware', () => {
     expect((await request(app).post('/messages').set('x-test-user', 'user-b')).status).toBe(201);
   });
 
-  it('respects configurable trustProxy (CR-01), separates /refresh from /login (CR-04), and scopes 2mb JSON limit to POST /api/knowledge only (CR-02)', async () => {
+  it('respects configurable trustProxy (CR-01), separates /refresh from /login (CR-04), and scopes 2.5mb JSON limit to POST /api/knowledge only (CR-02)', async () => {
     const app = createApp({
       enableRateLimit: true,
       trustProxy: 1,

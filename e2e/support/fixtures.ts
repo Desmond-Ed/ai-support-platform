@@ -58,8 +58,18 @@ export async function login(
   expect(response.status(), `login for ${credentials.email}`).toBe(200);
   await waitForAuthenticated(page, role);
 
-  const token = await page.evaluate(() => localStorage.getItem('accessToken'));
-  expect(token, 'access token persisted before the next test action').toBeTruthy();
+  const stored = await page.evaluate(() => ({
+    localAccessToken: localStorage.getItem('accessToken'),
+    sessionAccessToken: sessionStorage.getItem('accessToken'),
+    localKeys: Object.keys(localStorage),
+    sessionKeys: Object.keys(sessionStorage),
+  }));
+  expect(stored, 'no auth token persisted in browser storage').toEqual({
+    localAccessToken: null,
+    sessionAccessToken: null,
+    localKeys: [],
+    sessionKeys: [],
+  });
 }
 
 export async function loginSeeded(page: Page, role: Role): Promise<void> {
@@ -86,11 +96,10 @@ export async function expectSignedOut(page: Page): Promise<void> {
   await expect(page.getByTestId('app-shell')).toHaveAttribute('data-authenticated', 'false');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   const storage = await page.evaluate(() => ({
-    accessToken: localStorage.getItem('accessToken'),
-    userRole: localStorage.getItem('userRole'),
-    userId: localStorage.getItem('userId'),
+    localKeys: Object.keys(localStorage),
+    sessionKeys: Object.keys(sessionStorage),
   }));
-  expect(storage).toEqual({ accessToken: null, userRole: null, userId: null });
+  expect(storage).toEqual({ localKeys: [], sessionKeys: [] });
 }
 
 export async function waitForSocketConnected(page: Page): Promise<void> {

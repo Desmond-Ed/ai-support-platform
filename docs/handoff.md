@@ -150,7 +150,11 @@ paid provider credentials are needed.
   Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`: 7d /
   1000 max).
 - Refresh tokens are stored as SHA-256 hashes; rotation uses a conditional
-  revoke so concurrent requests cannot rotate one token twice.
+  revoke so concurrent requests cannot rotate one token twice. Frontend access
+  tokens live in React memory only (zero `localStorage`/`sessionStorage`); page
+  reloads rehydrate via single-flight `POST /api/auth/refresh` +
+  `GET /api/users/me` using the `httpOnly` refresh cookie (`sameSite: 'none';
+  secure: true` in production for Vercel/Render cross-site HTTPS, `lax` locally).
 - Registration never accepts a role and creates CUSTOMER accounts.
 - Access-token roles are stateless and can remain stale until expiry.
 - Knowledge document creation persists PENDING before enqueueing ingestion with
@@ -199,17 +203,13 @@ paid provider credentials are needed.
   against the isolated database with `EMBEDDINGS_PROVIDER=openai`.
 - Frontend: TypeScript/Vite build and ESLint pass.
 - E2E: all 39 Playwright tests passed (`39 passed`, 2 workers) against the
-  isolated `docker-compose.e2e.yml` stack; live Redis confirmed completed
-  `classify-<conversationId>` topic-classification jobs with zero BullMQ jobId
-  errors in backend logs.
+  isolated `docker-compose.e2e.yml` stack, verifying zero browser-storage token
+  persistence, httpOnly refresh-cookie reload hydration, logout cookie clearing,
+  and live Redis `classify-<conversationId>` topic-classification jobs.
 - Migration: no new schema migration in `phase14-hardening`; all 4 committed
   migrations applied cleanly to the isolated E2E PostgreSQL database under
   Prisma `7.10.1`.
 - Known Phase 14 Acceptance Gate items remaining:
-  - Item 4 (browser storage): `frontend/src/App.tsx` still persists `accessToken`,
-    `userRole`, and `userId` in `localStorage` (and `e2e/support/fixtures.ts`
-    asserts it); removing `localStorage` storage requires touching auth refresh
-    hydration and E2E fixtures with owner confirmation.
   - Item 16 (dependency audit): 6 breaking-only transitive advisories in
     `prisma` (`effect`) and `socket.io-client` (`ws`) documented above awaiting
     owner risk-acceptance sign-off.

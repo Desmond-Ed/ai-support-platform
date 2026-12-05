@@ -23,7 +23,7 @@
 3. **`a575f03` + `aa6a5cf` + `0fe7077` — Zero-dependency HTTP rate limiting, configurable `TRUST_PROXY`, scoped JSON payload limits, and rejection logging**
    - Added bounded in-memory rate-limiting middleware in `backend/src/middleware/rateLimit.ts` (`RateLimit-*` and `Retry-After` headers, `429` via `AppError`, IPv6 `/64` prefix normalization, fail-closed bucket-table protection, structured warning logs on `429`, custom `keyGenerator`).
    - Mounted `morgan` before rate limiters and body parsing in `backend/src/app.ts`; configured `trust proxy` via `TRUST_PROXY` env var (default `0`); isolated `/api/auth/refresh` (`120`/min), `/api/auth` (`30`/min, skipping `/logout` and `/refresh`), and `/api` (`300`/min, skipping `/health` and `/auth/*`), plus a per-user limiter (`30`/min) on `POST /api/conversations/:id/messages` in `backend/src/routes/conversation.routes.ts` (disabled by default only when `NODE_ENV=test`).
-   - Kept global JSON body limit at `100kb` and scoped a `2mb` parser exclusively to `POST /api/knowledge`; mapped `413` (`entity.too.large`) and `400` (`entity.parse.failed`) in `backend/src/middleware/errorHandler.ts`.
+   - Kept global JSON body limit at `100kb` and scoped a `2.5mb` parser exclusively to `POST /api/knowledge` (including trailing slash); mapped `413` (`entity.too.large`) and `400` (`entity.parse.failed`) in `backend/src/middleware/errorHandler.ts`.
    - Added env vars to `backend/src/config/env.ts`, `.env.example`, and `docs/deployment.md`, and covered all cases in `backend/tests/rateLimit.middleware.test.ts` (7 tests).
 4. **`73218df` + `4c8b0a1` — Remediate non-breaking `npm audit` advisories, align Prisma/Vitest, and ignore `coverage/` in backend ESLint**
    - Applied non-breaking `npm audit fix` in `backend/` and `frontend/`, aligned `@prisma/client`, `@prisma/adapter-pg`, `prisma`, and `@prisma/engines` on `7.10.1`, aligned `vitest` and `@vitest/coverage-v8` on `4.1.12`, and ignored `coverage` in `backend/eslint.config.js`.
@@ -33,8 +33,9 @@
    - Added a 30-second `.unref()`-ed initial delayed startup sweep (cleared on `stop()`) to `startKnowledgeReconciliationSweep`.
 6. **`4507826` — Add PostgreSQL integration test for stale ingestion reconciliation**
    - Added `knowledge ingestion stale reconciliation persistence` in `backend/tests/integration/operations.integration.ts` verifying `findStaleUnfinished`, attempt/cutoff guards, transactional `FAILED` transition + system audit row, and idempotent re-run against real PostgreSQL.
-7. **Docs alignment (`151012e`, `f5b848a`, and final docs update)**
+7. **Docs alignment and polish (`151012e`, `f5b848a`, `0eb5eff`, `bf13440`)**
    - Updated `docs/handoff.md`, `docs/project-plan.md`, `docs/ai.md`, `docs/deployment.md`, and this report.
+   - `bf13440` addressed R2-01..R2-03: matched `/^\/api\/knowledge\/?$/` (trailing slash), bumped the route-scoped knowledge JSON parser cap to `2.5mb`, and exported/tested `createChatMessageRateLimiter` directly.
 
 ## Files Touched
 
@@ -73,7 +74,7 @@
 
 ### Cross-family Claude review (`CR-01`–`CR-13`)
 - **CR-01 (`medium`, merge blocker)**: Made `TRUST_PROXY` env-configurable (`0`–`10`, default `0`) in `env.ts`/`app.ts`/`.env.example`/`docs/deployment.md`, tested `trustProxy: 1` and `trustProxy: 0` in `rateLimit.middleware.test.ts` (`0fe7077`). Staging hop count on Render remains UNVERIFIED until deployed.
-- **CR-02 (`medium`, merge blocker)**: Restored global `100kb` JSON limit and scoped `2mb` JSON parser exclusively to `POST /api/knowledge` (`0fe7077`), verified with 413/201/413 tests.
+- **CR-02 (`medium`, merge blocker)**: Restored global `100kb` JSON limit and scoped `2mb` (updated to `2.5mb` + trailing slash in `bf13440`) JSON parser exclusively to `POST /api/knowledge` (`0fe7077`), verified with 413/201/413 tests.
 - **CR-03 (`low`)**: Added IPv6 `/64` prefix normalization and fail-closed bucket-table protection when live entries reach `maxEntries` (`0fe7077`), with tests proving a blocked IP stays blocked under churn.
 - **CR-04 (`low`)**: Separated `/api/auth/refresh` (`RATE_LIMIT_REFRESH_MAX=120`) from `/api/auth/login` and `/api/auth/register` (`0fe7077`).
 - **CR-05 (`medium`)**: Added per-user rate limiter (`RATE_LIMIT_CHAT_MAX=30`/min) on `POST /api/conversations/:id/messages` (`0fe7077`).

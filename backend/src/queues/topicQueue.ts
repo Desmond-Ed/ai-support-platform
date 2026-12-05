@@ -10,6 +10,13 @@ export const topicClassificationQueue = new Queue('conversation-topic-classifica
   connection: redisConnection,
 });
 
+export const topicClassificationJobOptions = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 30_000 },
+  removeOnComplete: { age: 86_400, count: 1000 },
+  removeOnFail: { age: 604_800, count: 1000 },
+};
+
 export function topicClassificationJobId(conversationId: string): string {
   return `classify-${conversationId}`;
 }
@@ -20,8 +27,7 @@ export async function enqueueConversationClassification(conversationId: string):
     { conversationId },
     {
       jobId: topicClassificationJobId(conversationId),
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 30_000 },
+      ...topicClassificationJobOptions,
     },
   );
 }

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getJob = vi.hoisted(() => vi.fn());
+const transactionClient = vi.hoisted(() => ({}));
+const prisma = vi.hoisted(() => ({ $transaction: vi.fn() }));
+const auditRecord = vi.hoisted(() => vi.fn());
 const knowledgeRepository = vi.hoisted(() => ({
   findStaleUnfinished: vi.fn(),
   markStaleIngestionFailed: vi.fn(),
@@ -20,6 +23,10 @@ vi.mock('bullmq', () => ({
     return {};
   }),
 }));
+vi.mock('../src/config/db.js', () => ({ prisma }));
+vi.mock('../src/services/audit.service.js', () => ({
+  AuditService: { record: auditRecord },
+}));
 vi.mock('../src/repositories/KnowledgeDocumentRepository.js', () => ({
   KnowledgeDocumentRepository: knowledgeRepository,
 }));
@@ -35,16 +42,28 @@ vi.mock('../src/queues/redisConnection.js', () => ({
 }));
 
 import {
+  knowledgeIngestionJobOptions,
   reconcileStuckKnowledgeDocuments,
   startKnowledgeReconciliationSweep,
 } from '../src/queues/knowledgeQueue.js';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  prisma.$transaction.mockImplementation((callback) => callback(transactionClient));
+  auditRecord.mockResolvedValue({ id: 'audit-1' });
 });
 
 describe('reconcileStuckKnowledgeDocuments', () => {
-  it('reconciles stale PENDING/PROCESSING documents when the BullMQ job is missing or terminal', async () => {
+  it('configures bounded Redis retention on knowledge ingestion jobs (CR-07)', () => {
+    expect(knowledgeIngestionJobOptions).toMatchObject({
+      attempts: 4,
+      backoff: { type: 'exponential', delay: 30_000 },
+      removeOnComplete: { age: 86_400, count: 1000 },
+      removeOnFail: { age: 604_800, count: 1000 },
+    });
+  });
+
+  it('reconciles stale PENDING/PROCESSING documents and writes a transactional system audit (CR-08)', async () => {
     const now = new Date('2026-12-04T12:00:00.000Z');
     const maxAgeMs = 15 * 60 * 1000;
     const expectedCutoff = new Date(now.getTime() - maxAgeMs);
@@ -70,6 +89,7 @@ describe('reconcileStuckKnowledgeDocuments', () => {
       0,
       expectedCutoff,
       expect.stringContaining('lost'),
+      transactionClient,
     );
     expect(knowledgeRepository.markStaleIngestionFailed).toHaveBeenNthCalledWith(
       2,
@@ -77,6 +97,26 @@ describe('reconcileStuckKnowledgeDocuments', () => {
       2,
       expectedCutoff,
       expect.stringContaining('failed'),
+      transactionClient,
+    );
+    expect(auditRecord).toHaveBeenCalledTimes(2);
+    expect(auditRecord).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        actorId: null,
+        system: true,
+        action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED',
+        entityType: 'KnowledgeDocument',
+        entityId: 'doc-missing',
+        metadata: expect.objectContaining({
+          documentId: 'doc-missing',
+          previousStatus: 'PENDING',
+          ingestionStatus: 'FAILED',
+          ingestionAttempt: 0,
+          jobId: 'knowledge-document-doc-missing',
+        }),
+      }),
+      transactionClient,
     );
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
@@ -95,9 +135,10 @@ describe('reconcileStuckKnowledgeDocuments', () => {
 
     expect(summary).toEqual({ checked: 2, reconciled: 0, skippedActive: 2, errors: 0 });
     expect(knowledgeRepository.markStaleIngestionFailed).not.toHaveBeenCalled();
+    expect(auditRecord).not.toHaveBeenCalled();
   });
 
-  it('does not count a document as reconciled if conditional DB update matches 0 rows', async () => {
+  it('does not write an audit row or count reconciled if conditional DB update matches 0 rows', async () => {
     const now = new Date('2026-12-04T12:00:00.000Z');
     knowledgeRepository.findStaleUnfinished.mockResolvedValue([
       { id: 'doc-raced', status: 'PENDING', ingestionAttempt: 0, updatedAt: new Date('2026-12-04T11:30:00.000Z') },
@@ -108,6 +149,7 @@ describe('reconcileStuckKnowledgeDocuments', () => {
     const summary = await reconcileStuckKnowledgeDocuments({ now });
 
     expect(summary).toEqual({ checked: 1, reconciled: 0, skippedActive: 0, errors: 0 });
+    expect(auditRecord).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -126,20 +168,28 @@ describe('reconcileStuckKnowledgeDocuments', () => {
 
     expect(summary).toEqual({ checked: 2, reconciled: 1, skippedActive: 0, errors: 1 });
     expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledTimes(1);
   });
 
-  it('schedules a periodic unref-ed sweep and stops cleanly', async () => {
+  it('runs an initial delayed startup sweep plus periodic sweeps and stops cleanly (CR-09)', async () => {
     vi.useFakeTimers();
     try {
       knowledgeRepository.findStaleUnfinished.mockResolvedValue([]);
-      const handle = startKnowledgeReconciliationSweep({ intervalMs: 1_000, maxAgeMs: 60_000 });
+      const handle = startKnowledgeReconciliationSweep({
+        initialDelayMs: 250,
+        intervalMs: 1_000,
+        maxAgeMs: 60_000,
+      });
 
-      await vi.advanceTimersByTimeAsync(2_100);
-      expect(knowledgeRepository.findStaleUnfinished).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(knowledgeRepository.findStaleUnfinished).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1_800);
+      expect(knowledgeRepository.findStaleUnfinished).toHaveBeenCalledTimes(3);
 
       handle.stop();
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(knowledgeRepository.findStaleUnfinished).toHaveBeenCalledTimes(2);
+      expect(knowledgeRepository.findStaleUnfinished).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }

@@ -1,12 +1,16 @@
 import { Queue, Worker } from 'bullmq';
+import { prisma } from '../config/db.js';
 import { env } from '../config/env.js';
 import { KnowledgeDocumentRepository } from '../repositories/KnowledgeDocumentRepository.js';
+import { AuditService } from '../services/audit.service.js';
 import { logger } from '../utils/logger.js';
 import { redisConnection } from './redisConnection.js';
 
 export const knowledgeIngestionJobOptions = {
   attempts: env.KNOWLEDGE_INGESTION_ATTEMPTS,
   backoff: { type: 'exponential' as const, delay: 30_000 },
+  removeOnComplete: { age: 86_400, count: 1000 },
+  removeOnFail: { age: 604_800, count: 1000 },
 };
 
 export const knowledgeIngestionQueue = new Queue('knowledge-ingestion', {
@@ -29,6 +33,7 @@ const ACTIVE_JOB_STATES = new Set([
 
 const DEFAULT_RECONCILE_MAX_AGE_MS = 15 * 60 * 1000;
 const DEFAULT_RECONCILE_INTERVAL_MS = 5 * 60 * 1000;
+const DEFAULT_RECONCILE_INITIAL_DELAY_MS = 30 * 1000;
 const DEFAULT_RECONCILE_LIMIT = 50;
 
 export interface KnowledgeReconciliationSummary {
@@ -77,12 +82,36 @@ export async function reconcileStuckKnowledgeDocuments(options?: {
           ? 'Ingestion job was lost before completion; marked failed by reconciliation sweep'
           : `Ingestion job ended in state "${jobState}" while document remained ${doc.status}; marked failed by reconciliation sweep`;
 
-      const updated = await KnowledgeDocumentRepository.markStaleIngestionFailed(
-        doc.id,
-        doc.ingestionAttempt,
-        cutoff,
-        reason,
-      );
+      const updated = await prisma.$transaction(async (tx) => {
+        const result = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+          doc.id,
+          doc.ingestionAttempt,
+          cutoff,
+          reason,
+          tx,
+        );
+        if (result.count > 0) {
+          await AuditService.record(
+            {
+              actorId: null,
+              system: true,
+              action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED',
+              entityType: 'KnowledgeDocument',
+              entityId: doc.id,
+              metadata: {
+                documentId: doc.id,
+                previousStatus: doc.status,
+                ingestionStatus: 'FAILED',
+                ingestionAttempt: doc.ingestionAttempt,
+                jobId,
+                reason,
+              },
+            },
+            tx,
+          );
+        }
+        return result;
+      });
 
       if (updated.count > 0) {
         summary.reconciled += 1;
@@ -108,12 +137,14 @@ export async function reconcileStuckKnowledgeDocuments(options?: {
 export function startKnowledgeReconciliationSweep(options?: {
   intervalMs?: number;
   maxAgeMs?: number;
+  initialDelayMs?: number;
 }): { stop: () => void } {
   const intervalMs = options?.intervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
   const maxAgeMs = options?.maxAgeMs ?? DEFAULT_RECONCILE_MAX_AGE_MS;
+  const initialDelayMs = options?.initialDelayMs ?? DEFAULT_RECONCILE_INITIAL_DELAY_MS;
   let inFlight = false;
 
-  const timer = setInterval(() => {
+  const runSweep = () => {
     if (inFlight) return;
     inFlight = true;
     void reconcileStuckKnowledgeDocuments({ maxAgeMs })
@@ -125,12 +156,19 @@ export function startKnowledgeReconciliationSweep(options?: {
       .finally(() => {
         inFlight = false;
       });
-  }, intervalMs);
+  };
 
+  const initialTimer = setTimeout(runSweep, initialDelayMs);
+  initialTimer.unref();
+
+  const timer = setInterval(runSweep, intervalMs);
   timer.unref();
 
   return {
-    stop: () => clearInterval(timer),
+    stop: () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    },
   };
 }
 

@@ -47,7 +47,7 @@ describe('topicQueue', () => {
     expect(jobId).not.toContain(':');
   });
 
-  it('enqueues classification with a colon-free deterministic jobId and retry budget', async () => {
+  it('enqueues classification with a colon-free deterministic jobId, retry budget, and Redis retention bounds (CR-07)', async () => {
     queueAdd.mockResolvedValue({ id: 'classify-conv-123' });
 
     await enqueueConversationClassification('conv-123');
@@ -59,6 +59,8 @@ describe('topicQueue', () => {
         jobId: 'classify-conv-123',
         attempts: 3,
         backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: { age: 86_400, count: 1000 },
+        removeOnFail: { age: 604_800, count: 1000 },
       },
     );
   });

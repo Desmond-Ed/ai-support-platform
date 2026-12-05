@@ -6,6 +6,7 @@ import { TicketService } from '../../src/services/ticket.service.js';
 import { AnalyticsService } from '../../src/services/analytics.service.js';
 import { AuditService } from '../../src/services/audit.service.js';
 import { AdminService } from '../../src/services/admin.service.js';
+import { KnowledgeDocumentRepository } from '../../src/repositories/KnowledgeDocumentRepository.js';
 
 const createdUserIds: string[] = [];
 const createdEntityIds: string[] = [];
@@ -584,5 +585,107 @@ describe('time-series analytics against persisted rows', () => {
       ticketsResolved: 1,
       averageResolutionSeconds: 129_600,
     });
+  });
+});
+
+describe('knowledge ingestion stale reconciliation persistence', () => {
+  it('reconciles only stale unfinished documents matching attempt and cutoff, with a transactional system audit', async () => {
+    const admin = await createUser('ADMIN');
+    const now = new Date();
+    const staleAt = new Date(now.getTime() - 30 * 60 * 1000);
+    const cutoff = new Date(now.getTime() - 15 * 60 * 1000);
+
+    const stalePending = await createDocument(admin.id, { status: 'PENDING' });
+    const freshPending = await createDocument(admin.id, { status: 'PENDING' });
+    const staleReady = await createDocument(admin.id, { status: 'READY' });
+
+    // Backdate updatedAt directly via SQL so Prisma @updatedAt does not overwrite it.
+    await prisma.$executeRaw`UPDATE knowledge_documents SET "updatedAt" = ${staleAt} WHERE id IN (${stalePending.id}, ${staleReady.id})`;
+
+    const candidates = await KnowledgeDocumentRepository.findStaleUnfinished(cutoff, 200);
+    const candidateIds = candidates.map((doc) => doc.id);
+    expect(candidateIds).toContain(stalePending.id);
+    expect(candidateIds).not.toContain(freshPending.id);
+    expect(candidateIds).not.toContain(staleReady.id);
+
+    // Attempt mismatch and fresh updatedAt must both no-op.
+    const wrongAttempt = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+      stalePending.id,
+      99,
+      cutoff,
+      'Wrong attempt should not match',
+    );
+    expect(wrongAttempt.count).toBe(0);
+
+    const tooFresh = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+      freshPending.id,
+      0,
+      cutoff,
+      'Fresh row should not match',
+    );
+    expect(tooFresh.count).toBe(0);
+
+    const reason = 'Ingestion job was lost before completion; marked failed by reconciliation sweep';
+    const reconciled = await prisma.$transaction(async (tx) => {
+      const result = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+        stalePending.id,
+        0,
+        cutoff,
+        reason,
+        tx,
+      );
+      if (result.count > 0) {
+        await AuditService.record(
+          {
+            actorId: null,
+            system: true,
+            action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED',
+            entityType: 'KnowledgeDocument',
+            entityId: stalePending.id,
+            metadata: {
+              documentId: stalePending.id,
+              previousStatus: 'PENDING',
+              ingestionStatus: 'FAILED',
+              ingestionAttempt: 0,
+              jobId: `knowledge-document-${stalePending.id}`,
+              reason,
+            },
+          },
+          tx,
+        );
+      }
+      return result;
+    });
+    expect(reconciled.count).toBe(1);
+
+    const [afterStale, afterFresh, audits] = await Promise.all([
+      prisma.knowledgeDocument.findUniqueOrThrow({ where: { id: stalePending.id } }),
+      prisma.knowledgeDocument.findUniqueOrThrow({ where: { id: freshPending.id } }),
+      prisma.auditLog.findMany({
+        where: { entityId: stalePending.id, action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED' },
+      }),
+    ]);
+
+    expect(afterStale.status).toBe('FAILED');
+    expect(afterStale.errorMessage).toBe(reason);
+    expect(afterFresh.status).toBe('PENDING');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.userId).toBeNull();
+    expect(auditMetadata(audits[0]?.metadata)).toMatchObject({
+      actorType: 'SYSTEM',
+      documentId: stalePending.id,
+      previousStatus: 'PENDING',
+      ingestionStatus: 'FAILED',
+      ingestionAttempt: 0,
+    });
+
+    // Idempotent second call must no-op.
+    const secondTry = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+      stalePending.id,
+      0,
+      cutoff,
+      reason,
+    );
+    expect(secondTry.count).toBe(0);
   });
 });

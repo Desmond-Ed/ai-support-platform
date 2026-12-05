@@ -165,37 +165,49 @@
 - BullMQ ingestion now uses 4 attempts with exponential backoff, communicates
   attempt state to Python, writes `FAILED` only on the final attempt, and
   reconciles a still-unfinished document if the final HTTP attempt is aborted.
+- Node-owned periodic reconciliation sweep runs 30s after startup and then
+  every 5 minutes, marking stale `PENDING`/`PROCESSING` knowledge documents
+  `FAILED` with a transactional `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system
+  audit when their BullMQ job is missing or terminal.
+- Both BullMQ queues (`knowledge-ingestion` and
+  `conversation-topic-classification`) enforce bounded Redis retention
+  (`removeOnComplete` / `removeOnFail`), and topic classification uses
+  colon-free `classify-<conversationId>` job IDs.
+- Per-instance HTTP rate limiting protects `/api`, `/api/auth`,
+  `/api/auth/refresh`, and per-user `POST /api/conversations/:id/messages`
+  (exempting `/api/health` and `/api/auth/logout`), with IPv6 `/64`
+  normalization, fail-closed capacity protection, configurable `TRUST_PROXY`,
+  100kb global / 2.5mb `POST /api/knowledge` JSON payload limits, and
+  non-breaking `npm audit fix` remediation.
+- Frontend access tokens are stored in memory only (no `localStorage` or
+  `sessionStorage`), rehydrating across reloads via single-flight
+  `POST /api/auth/refresh` + `GET /api/users/me` over the `httpOnly` refresh
+  cookie (Phase 14 Acceptance Gate item 4).
 
 ## Remaining next
 
-1. Configure hosted deployment secrets, external tracing, and durable cost
-   aggregation.
-2. Extend CI beyond Chromium to cross-browser runs if the product requires it.
-3. Consider a periodic reconciliation sweep for jobs lost before the final
-   failure handler runs (BullMQ owns retries and Node exposes manual retry).
+1. Revisit the hosting plan (Render and Neon are approved; Vercel and Aiven
+   Valkey are not approved), choose a same-site topology if possible so refresh
+   cookies can remain `SameSite=Lax`, and execute hosted deployment with
+   verified `TRUST_PROXY` hop count, live TLS handshakes, and Redis `noeviction`.
+2. Add external tracing and durable cost aggregation (Phase 15).
+3. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 
 ## Phase validation record
 
-- Backend: 70 Vitest tests passed; TypeScript build and ESLint passed.
-- Backend integration: 11 database-backed tests passed against isolated
-  PostgreSQL.
-- AI service: 29 pytest tests passed, 1 skipped (the opt-in DB test); Ruff
-  passed. The skipped database-backed retrieval test passed separately with the
-  isolated database.
-- Frontend: TypeScript/Vite build and ESLint passed.
-- Latest E2E validation after the audit fixes: 37 Playwright tests passed with
-  4 workers.
-- Earlier repeatability evidence, from before those later audit fixes: 74
-  Playwright tests passed with `--repeat-each=2` and 4 workers. That run does not
-  cover the subsequent fixes.
-- Migration: clean apply of all three migrations passed; the moderation
-  migration was also applied over a legacy document row and preserved data.
-- The two bounded follow-up tasks (initial enqueue-failure guard and ticket
-  transaction integration tests) passed Astra audit. This is not full-phase
-  independent audit approval.
-- Hosted GitHub Actions run `40545993649` passed all five jobs on PR #1
-  (frontend, backend, backend integration, AI service, E2E). Post-merge `main`
-  run `40590896540` also passed all five jobs.
+- Backend: 23 test files / 182 Vitest tests passed (`76.65%` stmts, `65.23%`
+  branch, `67.48%` funcs, `77.16%` lines); TypeScript build, `typecheck:seed`,
+  ESLint (0 errors, 0 warnings), and `npm audit` (0 vulnerabilities) passed on
+  `phase14-hardening`.
+- Backend integration: 2 test files / 29 DB-backed tests passed against isolated
+  PostgreSQL (`localhost:5433`) with Prisma `7.10.1`.
+- AI service: 96 pytest tests passed, 1 skipped (opt-in pgvector DB test) with
+  `90.26%` combined coverage; Ruff passed. Opt-in DB retrieval test passed
+  separately (`1 passed`, `EMBEDDINGS_PROVIDER=openai`).
+- Frontend: TypeScript/Vite build, ESLint, and `npm audit` (0 vulnerabilities)
+  passed.
+- E2E: 41 Playwright tests passed (`41 passed`, 2 workers) against isolated
+  `docker-compose.e2e.yml`.
 - Deployment preparation is implemented, but no hosted Render/Neon/Vercel
   deployment has been executed yet.
 

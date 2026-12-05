@@ -128,6 +128,20 @@ Current handoff notes are in [`docs/handoff.md`](docs/handoff.md). The
 architecture, product requirements, database model, and implementation
 memory are maintained in the other documents under `docs/`.
 
+## How this was built
+
+This project was built using an AI-assisted engineering workflow with
+explicit review gates rather than unreviewed code generation:
+
+- **Executor** builds one phase at a time in small, test-first steps under
+  the rules in [`AGENTS.md`](AGENTS.md).
+- **In-loop reviewer** runs in a clean read-only context at the end of each
+  phase to inspect the actual diff and test output.
+- **Cross-family reviewer** (a separate model family in a fresh session)
+  performs the final approval gate so blind spots aren't shared.
+- **Phase reports** in `docs/reports/` record what changed, the exact test
+  commands and outputs, and any open items before moving on.
+
 ## Out of scope (documented, not built)
 
 Voice input, multi-language support, PWA, and other "bonus" ideas are

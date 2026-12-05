@@ -192,6 +192,7 @@ Set the backend environment:
 ```text
 NODE_ENV=production
 PORT=<injected by Render>
+TRUST_PROXY=1
 DATABASE_URL=<Neon pooled URL>
 REDIS_URL=rediss://<user>:<password>@<host>:<port>
 AI_SERVICE_URL=https://<ai-service>.onrender.com
@@ -262,6 +263,13 @@ services.
 | `DATABASE_URL_UNPOOLED` | migrations only | Direct Neon URL. Read by `prisma.config.ts`. |
 | `REDIS_URL` | yes | `rediss://` for TLS providers. |
 | `AI_SERVICE_URL` | yes | Public Render URL of the AI service. |
+| `KNOWLEDGE_INGESTION_ATTEMPTS` | no | BullMQ ingestion attempts (`1`–`4`, default `4`). |
+| `RATE_LIMIT_WINDOW_MS` | no | Per-instance rate-limit window in ms (default `60000`). |
+| `RATE_LIMIT_API_MAX` | no | Max requests per IP per window on `/api` excluding `/health` and `/auth/*` (default `300`). |
+| `RATE_LIMIT_AUTH_MAX` | no | Max requests per IP per window on `/api/auth` excluding `/logout` and `/refresh` (default `30`). |
+| `RATE_LIMIT_REFRESH_MAX` | no | Max requests per IP per window on `/api/auth/refresh` (default `120`). |
+| `RATE_LIMIT_CHAT_MAX` | no | Max requests per authenticated user per window on `POST /api/conversations/:id/messages` (default `30`). |
+| `TRUST_PROXY` | yes (production) | Required when `NODE_ENV=production` (`0`–`10`, defaults to `0` locally). Startup fails if unset in production. Set to the verified reverse-proxy hop count on Render staging (e.g., `1`). |
 | `CORS_ORIGIN` | yes | Comma-separated Vercel origins. Used by REST and Socket.IO. |
 | `JWT_ACCESS_SECRET` | yes | Long random value. |
 | `JWT_REFRESH_SECRET` | yes | Different long random value. |

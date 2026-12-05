@@ -30,12 +30,16 @@ const notificationService = vi.hoisted(() => ({
 }));
 
 const generateReply = vi.hoisted(() => vi.fn());
+const enqueueConversationClassification = vi.hoisted(() => vi.fn());
 
 vi.mock('../src/config/db.js', () => ({ prisma }));
 vi.mock('../src/repositories/ConversationRepository.js', () => ({
   ConversationRepository: conversationRepository,
 }));
 vi.mock('../src/services/ai.service.js', () => ({ generateReply }));
+vi.mock('../src/queues/topicQueue.js', () => ({
+  enqueueConversationClassification,
+}));
 vi.mock('../src/services/notification.service.js', () => ({
   NotificationService: notificationService,
 }));
@@ -44,6 +48,7 @@ import { ConversationService } from '../src/services/conversation.service.js';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  enqueueConversationClassification.mockResolvedValue(undefined);
   prisma.user.findMany.mockResolvedValue([{ id: 'agent-1' }]);
   prisma.$transaction.mockImplementation((callback) => callback(transactionClient));
   transactionClient.conversation.updateMany.mockResolvedValue({ count: 1 });

@@ -1,7 +1,10 @@
 import { createServer } from 'http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
-import { startKnowledgeIngestionWorker } from './queues/knowledgeQueue.js';
+import {
+  startKnowledgeIngestionWorker,
+  startKnowledgeReconciliationSweep,
+} from './queues/knowledgeQueue.js';
 import { startTopicClassificationWorker } from './queues/topicQueue.js';
 import { logger } from './utils/logger.js';
 import { initSocketServer } from './sockets/index.js';
@@ -54,6 +57,7 @@ ConversationService.setEmitter((conversationId, payload) => {
 });
 startKnowledgeIngestionWorker();
 startTopicClassificationWorker();
+const knowledgeReconciliationSweep = startKnowledgeReconciliationSweep();
 
 httpServer.listen(env.PORT, () => {
   logger.info(`Backend listening on port ${env.PORT}`, { env: env.NODE_ENV });
@@ -61,6 +65,7 @@ httpServer.listen(env.PORT, () => {
 
 function shutdown(signal: string): void {
   logger.info(`Received ${signal}, shutting down gracefully`);
+  knowledgeReconciliationSweep.stop();
   httpServer.close(() => {
     logger.info('HTTP server closed');
     process.exit(0);

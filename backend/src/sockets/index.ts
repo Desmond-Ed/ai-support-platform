@@ -4,6 +4,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import { prisma } from '../config/db.js';
 import { env } from '../config/env.js';
+import { getAllowedCorsOrigins } from '../config/cors.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { logger } from '../utils/logger.js';
 
@@ -101,10 +102,7 @@ function attachRedisAdapter(io: SocketIOServer): void {
 }
 
 export function initSocketServer(httpServer: HttpServer): SocketIOServer {
-  const corsOrigins = [
-    ...env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
-    ...(env.NODE_ENV === 'development' ? ['http://localhost:8080'] : []),
-  ];
+  const corsOrigins = getAllowedCorsOrigins();
   const io = new SocketIOServer(httpServer, {
     cors: {
       origin: corsOrigins,

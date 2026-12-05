@@ -75,6 +75,8 @@ async function issueTokenPair(user: User, db: Db = prisma): Promise<AuthTokens> 
   return { accessToken, refreshToken };
 }
 
+export const REFRESH_REUSE_GRACE_MS = 30_000;
+
 export const AuthService = {
   /**
    * Registration endpoint's `role` is never a parameter here — this
@@ -158,7 +160,18 @@ export const AuthService = {
     }
 
     if (row.revokedAt) {
-      // This exact token was already rotated away once. Someone
+      const revokedAgoMs = Date.now() - row.revokedAt.getTime();
+      if (revokedAgoMs <= REFRESH_REUSE_GRACE_MS) {
+        // Concurrent multi-tab restore/refresh race: another tab just rotated
+        // this cookie. Reject with 401 without revoking the user's new session.
+        logger.info('Concurrent refresh on recently rotated token within grace window', {
+          userId: row.userId,
+          tokenId: row.id,
+        });
+        throw new AppError('Refresh token already rotated', 401);
+      }
+
+      // This exact token was rotated beyond the grace window. Someone
       // presenting it again means it leaked — assume the whole session
       // family is compromised and kill every active token for this
       // user, not just this one.

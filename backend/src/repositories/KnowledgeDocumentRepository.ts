@@ -136,6 +136,41 @@ export const KnowledgeDocumentRepository = {
     });
   },
 
+  async findStaleUnfinished(cutoff: Date, limit = 50, db: Db = prisma) {
+    return db.knowledgeDocument.findMany({
+      where: {
+        status: { in: ['PENDING', 'PROCESSING'] },
+        updatedAt: { lte: cutoff },
+      },
+      select: {
+        id: true,
+        status: true,
+        ingestionAttempt: true,
+        updatedAt: true,
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: limit,
+    });
+  },
+
+  async markStaleIngestionFailed(
+    documentId: string,
+    ingestionAttempt: number,
+    cutoff: Date,
+    errorMessage: string,
+    db: Db = prisma,
+  ) {
+    return db.knowledgeDocument.updateMany({
+      where: {
+        id: documentId,
+        status: { in: ['PENDING', 'PROCESSING'] },
+        ingestionAttempt,
+        updatedAt: { lte: cutoff },
+      },
+      data: { status: 'FAILED', errorMessage },
+    });
+  },
+
   async claimIngestionRetry(
     documentId: string,
     expectedModerationVersion: number | undefined,

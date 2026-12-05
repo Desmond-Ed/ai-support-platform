@@ -2,12 +2,13 @@
 
 ## Current state
 
-The active implementation branch is `analytics-six-charts`. The repository
-(customer-to-agent workflow plus operational analytics,
-audit visibility, and knowledge moderation are implemented and verified locally
-and in hosted CI, including database-backed integration tests and browser E2E
-coverage. Deployment preparation now targets Vercel + Render + Neon + Aiven
-Valkey; see `docs/deployment.md`.
+The active implementation branch is `phase14-hardening` (branched from
+`audit/baseline` on top of `main` after Phases 10–12d and PR #15's Phase 14
+Final Acceptance Gate). The repository (customer-to-agent workflow, operational
+analytics, realtime notifications, route role matrix, groundedness evaluation,
+prompt-injection quarantine, audit visibility, and knowledge moderation) is
+implemented and verified locally and in hosted CI. Deployment preparation
+targets Vercel + Render + Neon + Aiven Valkey; see `docs/deployment.md`.
 
 - Backend: Node.js/Express/TypeScript under `backend/`, API prefix `/api`.
 - Frontend: React/Vite under `frontend/`.
@@ -99,21 +100,53 @@ paid provider credentials are needed.
 - Production seeding requires explicit `SEED_ADMIN_EMAIL` and
   `SEED_ADMIN_PASSWORD`; it creates only that admin and never the known
   development accounts.
-- `npm audit` findings were recorded, not auto-fixed. Backend production
-  dependencies: 12 advisories (1 critical, 9 high, 2 moderate), including
-  `proxy-addr` critical and high findings in `prisma`, `body-parser`,
-  `compression`, `engine.io`, `fast-uri`, `mysql2`, and `zod`. Full backend
-  tree including dev dependencies: 18 advisories (1 critical, 13 high, 4
-  moderate), adding `brace-expansion`, `js-yaml`, `source-map-js`, `vite`,
-  `vitest`, and `@vitest/mocker`. Frontend production dependencies are clean;
-  the full frontend tree has 5 high advisories (`brace-expansion`, `js-yaml`,
-  `source-map-js`, `vite`, `zod`). Re-check and upgrade deliberately with tests
-  before deployment.
-- BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s.
-  Python only marks `FAILED` on the final attempt; the worker reconciles a
-  still-`PENDING`/`PROCESSING` document if the final HTTP attempt is aborted.
+- Non-breaking `npm audit fix` and SemVer-compatible `overrides` were applied
+  to `backend` (`effect: ^3.22.6`) and `frontend` (`ws: ^8.23.1`) on
+  `phase14-hardening`:
+  - Backend dependencies: `found 0 vulnerabilities` (529 packages).
+    `@prisma/client`, `@prisma/adapter-pg`, and `prisma` are aligned on `7.10.1`,
+    and `vitest` / `@vitest/coverage-v8` are aligned on `4.1.12`.
+  - Frontend dependencies: `found 0 vulnerabilities` (244 packages).
+- Per-instance HTTP rate limiting (`backend/src/middleware/rateLimit.ts`) is
+  enabled on `/api` (`RATE_LIMIT_API_MAX`, default 300/min, skipping `/health`
+  and `/auth/*`), `/api/auth` (`RATE_LIMIT_AUTH_MAX`, default 30/min, skipping
+  `/logout` and `/refresh`), `/api/auth/refresh` (`RATE_LIMIT_REFRESH_MAX`,
+  default 120/min), and per-user on `POST /api/conversations/:id/messages`
+  (`RATE_LIMIT_CHAT_MAX`, default 30/min), with IPv6 `/64` prefix normalization,
+  fail-closed behavior when the bucket table is full, `morgan` + warning logs
+  for rejections, and `TRUST_PROXY` (defaults to `0` locally; required when
+  `NODE_ENV=production` so startup fails fast if unset behind a reverse proxy).
+  Disabled by default only when `NODE_ENV=test`. Global JSON payloads remain
+  capped at `100kb`, with a `2.5mb` parser scoped exclusively to
+  `POST /api/knowledge` (including trailing slash), and explicit `413`/`400`
+  responses in `errorHandler.ts`.
+- BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
+  bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
+  7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker
+  reconciles a still-`PENDING`/`PROCESSING` document if the final HTTP attempt
+  is aborted. A Node-owned periodic reconciliation sweep
+  (`startKnowledgeReconciliationSweep`, initial run 30s after boot then every
+  5 minutes with a 15-minute staleness threshold) also conditionally marks
+  stale unfinished documents `FAILED` and records a transactional
+  `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system audit when their BullMQ job
+  was lost or terminated before updating the database.
+- Topic classification uses the BullMQ-safe colon-free job ID
+  `classify-<conversationId>` (fixed from `classify:<conversationId>`, which
+  BullMQ v6 rejected with `Custom Id cannot contain :`) with the same bounded
+  Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`: 7d /
+  1000 max).
 - Refresh tokens are stored as SHA-256 hashes; rotation uses a conditional
-  revoke so concurrent requests cannot rotate one token twice.
+  revoke so concurrent requests cannot rotate one token twice, with a 30-second
+  grace window (`REFRESH_REUSE_GRACE_MS`) so concurrent multi-tab restores get
+  `401` without revoking all sessions (reuse beyond 30s still revokes all user
+  sessions). `POST /api/auth/refresh` and `POST /api/auth/logout` require an
+  allowlisted `Origin` header (`403` otherwise). Frontend access tokens live in
+  React memory only (zero `localStorage`/`sessionStorage`); page reloads
+  rehydrate via single-flight `POST /api/auth/refresh` + `GET /api/users/me`
+  using the `httpOnly` refresh cookie (`sameSite: 'none'; secure: true` in
+  production, `lax` locally), the login form stays disabled until session
+  restore finishes, and `401` responses trigger a single-flight refresh +
+  single retry (signing out cleanly if refresh fails).
 - Registration never accepts a role and creates CUSTOMER accounts.
 - Access-token roles are stateless and can remain stale until expiry.
 - Knowledge document creation persists PENDING before enqueueing ingestion with
@@ -149,30 +182,33 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend: 76 Vitest tests, TypeScript build, and ESLint pass.
-- Backend integration: 11 DB-backed tests pass against the isolated E2E
-  PostgreSQL.
-- AI service: 40 pytest tests collect; 39 pass and 1 opt-in DB test is skipped in the default
-  run; the DB-backed retrieval test passed separately. Ruff passes.
+- Backend unit + coverage: 23 test files / 182 Vitest tests pass (`76.65%`
+  stmts, `65.23%` branch, `67.48%` funcs, `77.16%` lines), TypeScript build,
+  `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on
+  `phase14-hardening`.
+- Backend integration: 2 test files / 29 DB-backed tests pass against isolated
+  PostgreSQL (`localhost:5433`) with aligned Prisma `7.10.1`, including
+  `knowledge ingestion stale reconciliation persistence`.
+- AI service: 96 passed, 1 skipped (opt-in pgvector DB integration test) with
+  `90.26%` combined coverage (>= 88% threshold); Ruff passes. Opt-in
+  `tests/test_retrieval_integration.py` also passed (`1 passed`) separately
+  against the isolated database with `EMBEDDINGS_PROVIDER=openai`.
 - Frontend: TypeScript/Vite build and ESLint pass.
-- E2E: the latest 37 Playwright tests pass with 2 CI workers; repeat-each=2 produced 74/74 passes.
-  Earlier repeatability evidence from before those fixes was 74/74 with
-  `--repeat-each=2`; that run does not cover the subsequent fixes.
-- Migration: all migrations apply cleanly to a fresh database; the moderation
-  migration applies over a legacy READY document, preserving content and setting
-  moderation defaults.
-- The two bounded follow-up tasks (initial enqueue-failure guard and ticket
-  transaction integration tests) passed Astra audit. This is not full-phase
-  independent audit approval.
-- Hosted GitHub Actions run `40545993649` passed all five jobs on PR #1:
-  frontend, backend, backend integration, AI service, and E2E. Post-merge
-  `main` run `40590896540` also passed all five jobs.
-- Deployment preparation is implemented and documented in
-  `docs/deployment.md`; both production Dockerfiles build locally and
-  `docker compose config` validates. Production seeding fails before creating
-  data when the admin env vars are absent. No hosted Render/Neon/Vercel
-  deployment has been executed yet. Aiven Valkey `noeviction` support and live
-  TLS handshakes remain unverified against the provider accounts.
-- Remaining hardening: hosted deployment secrets, external tracing, durable cost
-  aggregation, and a periodic sweep for jobs lost before the final failure
-  handler runs.
+- Dependency audits: `0` vulnerabilities in both `backend` and `frontend`.
+- E2E: all 41 Playwright tests passed (`41 passed`, 2 workers) against the
+  isolated `docker-compose.e2e.yml` stack, verifying zero browser-storage token
+  persistence, httpOnly refresh-cookie reload hydration, login-form gating
+  during session restore, 401 single-flight refresh/retry + expiry sign-out,
+  logout cookie clearing, and live Redis `classify-<conversationId>` jobs.
+- Migration: no new schema migration in `phase14-hardening`; all 4 committed
+  migrations applied cleanly to the isolated E2E PostgreSQL database under
+  Prisma `7.10.1`.
+- Known Phase 14 Acceptance Gate items remaining:
+  - Item 18 (hosted deploy & hosting plan): Render and Neon are approved in
+    `AGENTS.md`, while Vercel and Aiven Valkey are **not** approved and the
+    hosting plan will be revisited before hosted deployment (also addressing
+    cross-site cookie / Safari ITP topology, `TRUST_PROXY` hop count on Render,
+    Redis `noeviction`, and live TLS handshakes).
+- Remaining future work: hosted deployment secrets & verification, external
+  tracing, durable cost aggregation (Phase 15), and distributed Redis-backed
+  rate limiting if scaling horizontally across multiple backend replicas.

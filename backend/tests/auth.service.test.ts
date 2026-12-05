@@ -141,12 +141,28 @@ describe('AuthService', () => {
     expect(mocks.refreshTokenRepository.create).not.toHaveBeenCalled();
   });
 
-  it('revokes all sessions when a revoked refresh token is reused', async () => {
+  it('returns 401 without revoking all sessions when a recently rotated token is reused within the grace window (F-02)', async () => {
     mocks.refreshTokenRepository.findByTokenHash.mockResolvedValue({
       id: 'refresh-row-1',
       userId: user.id,
       expiresAt: new Date(Date.now() + 60_000),
-      revokedAt: new Date(),
+      revokedAt: new Date(Date.now() - 5_000),
+    });
+
+    await expect(AuthService.refresh('concurrent-tab-refresh-token')).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Refresh token already rotated',
+    });
+    expect(mocks.refreshTokenRepository.revokeAllForUser).not.toHaveBeenCalled();
+    expect(mocks.userRepository.findById).not.toHaveBeenCalled();
+  });
+
+  it('revokes all sessions when a revoked refresh token is reused after the grace window', async () => {
+    mocks.refreshTokenRepository.findByTokenHash.mockResolvedValue({
+      id: 'refresh-row-1',
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date(Date.now() - 31_000),
     });
 
     await expect(AuthService.refresh('reused-refresh-token')).rejects.toMatchObject({

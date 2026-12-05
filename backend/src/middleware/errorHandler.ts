@@ -19,6 +19,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
+  if (typeof err === 'object' && err !== null && 'type' in err) {
+    const bodyError = err as { type?: string };
+    if (bodyError.type === 'entity.too.large') {
+      res.status(413).json({ error: { message: 'Request body too large' } });
+      return;
+    }
+    if (bodyError.type === 'entity.parse.failed') {
+      res.status(400).json({ error: { message: 'Invalid JSON payload' } });
+      return;
+    }
+  }
+
   const message = err instanceof Error ? err.message : 'Unknown error';
   const stack = err instanceof Error ? err.stack : undefined;
   logger.error('Unhandled error', { message, stack, path: req.path });

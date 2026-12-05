@@ -5,10 +5,12 @@ import { getExpiryDate } from './duration.js';
 export const REFRESH_TOKEN_COOKIE = 'refreshToken';
 
 function cookieOptions(): CookieOptions {
+  const isProduction = env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProduction,
+    // Vercel frontend + Render backend are cross-site HTTPS origins in production.
+    sameSite: isProduction ? 'none' : 'lax',
     path: '/api/auth',
   };
 }

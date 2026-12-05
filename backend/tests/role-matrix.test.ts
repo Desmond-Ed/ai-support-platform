@@ -96,6 +96,7 @@ type MatrixEntry = {
   successStatus: number;
   body?: Record<string, unknown>;
   query?: Record<string, string>;
+  headers?: Record<string, string>;
 };
 
 type CollectedRoute = {
@@ -126,8 +127,16 @@ const matrix: Record<string, MatrixEntry> = {
     successStatus: 200,
     body: { email: 'matrix@example.com', password: 'Password123!' },
   },
-  'POST /api/auth/refresh': { public: true, successStatus: 200 },
-  'POST /api/auth/logout': { public: true, successStatus: 204 },
+  'POST /api/auth/refresh': {
+    public: true,
+    successStatus: 200,
+    headers: { Origin: 'http://localhost:5173' },
+  },
+  'POST /api/auth/logout': {
+    public: true,
+    successStatus: 204,
+    headers: { Origin: 'http://localhost:5173' },
+  },
   'POST /api/auth/logout-all': { roles: ROLES, successStatus: 204 },
 
   'GET /api/admin/users': { roles: ['ADMIN'], successStatus: 200 },
@@ -277,11 +286,17 @@ async function send(
   token?: string,
   body?: unknown,
   query?: Record<string, string>,
+  headers?: Record<string, string>,
 ) {
   const agent = request(app);
   let req =
     method === 'GET' ? agent.get(path) : method === 'POST' ? agent.post(path) : agent.patch(path);
   if (token) req = req.set('Authorization', `Bearer ${token}`);
+  if (headers) {
+    for (const [key, value] of Object.entries(headers)) {
+      req = req.set(key, value);
+    }
+  }
   if (query) req = req.query(query);
   if (body !== undefined) req = req.send(body as object);
   return req;
@@ -320,7 +335,14 @@ describe('role matrix', () => {
       ];
 
       for (const testCase of cases) {
-        const response = await send(route.method, path, testCase.token, entry?.body, entry?.query);
+        const response = await send(
+          route.method,
+          path,
+          testCase.token,
+          entry?.body,
+          entry?.query,
+          entry?.headers,
+        );
         const expected = entry ? expectedStatus(entry, testCase.role) : 599;
         expect(
           response.status,

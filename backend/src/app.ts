@@ -11,15 +11,18 @@ import { createRateLimiter } from './middleware/rateLimit.js';
 
 export interface CreateAppOptions {
   enableRateLimit?: boolean;
+  trustProxy?: number;
   rateLimitWindowMs?: number;
   rateLimitApiMax?: number;
   rateLimitAuthMax?: number;
+  rateLimitRefreshMax?: number;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
-  if (env.NODE_ENV === 'production') {
-    app.set('trust proxy', 1);
+  const trustProxy = options.trustProxy ?? env.TRUST_PROXY;
+  if (trustProxy > 0) {
+    app.set('trust proxy', trustProxy);
   }
 
   const corsOrigins = [
@@ -34,17 +37,26 @@ export function createApp(options: CreateAppOptions = {}): Express {
       credentials: true, // required for httpOnly refresh-token cookie
     }),
   );
+  app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
   const enableRateLimit = options.enableRateLimit ?? env.NODE_ENV !== 'test';
   if (enableRateLimit) {
     const windowMs = options.rateLimitWindowMs ?? env.RATE_LIMIT_WINDOW_MS;
+    app.use(
+      '/api/auth/refresh',
+      createRateLimiter({
+        windowMs,
+        max: options.rateLimitRefreshMax ?? env.RATE_LIMIT_REFRESH_MAX,
+        keyPrefix: 'auth-refresh',
+      }),
+    );
     app.use(
       '/api/auth',
       createRateLimiter({
         windowMs,
         max: options.rateLimitAuthMax ?? env.RATE_LIMIT_AUTH_MAX,
         keyPrefix: 'auth',
-        skip: (req) => req.path === '/logout',
+        skip: (req) => req.path === '/logout' || req.path === '/refresh',
       }),
     );
     app.use(
@@ -60,9 +72,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
   }
 
   app.use(compression());
-  app.use(express.json({ limit: '1mb' }));
+  const standardJsonParser = express.json({ limit: '100kb' });
+  const knowledgeJsonParser = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && req.path === '/api/knowledge') {
+      knowledgeJsonParser(req, res, next);
+      return;
+    }
+    standardJsonParser(req, res, next);
+  });
   app.use(cookieParser());
-  app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
   app.use('/api', router);
 

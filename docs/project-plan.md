@@ -177,7 +177,7 @@
   `/api/auth/refresh`, and per-user `POST /api/conversations/:id/messages`
   (exempting `/api/health` and `/api/auth/logout`), with IPv6 `/64`
   normalization, fail-closed capacity protection, configurable `TRUST_PROXY`,
-  100kb global / 2mb `POST /api/knowledge` JSON payload limits, and
+  100kb global / 2.5mb `POST /api/knowledge` JSON payload limits, and
   non-breaking `npm audit fix` remediation.
 
 ## Remaining next

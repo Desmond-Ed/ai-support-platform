@@ -131,9 +131,9 @@ paid provider credentials are needed.
   fail-closed behavior when the bucket table is full, `morgan` + warning logs
   for rejections, and configurable `TRUST_PROXY` (default `0`; verify hop count
   on Render staging before setting). Disabled by default only when
-  `NODE_ENV=test`. Global JSON payloads remain capped at `100kb`, with a `2mb`
-  parser scoped exclusively to `POST /api/knowledge`, and explicit `413`/`400`
-  responses in `errorHandler.ts`.
+  `NODE_ENV=test`. Global JSON payloads remain capped at `100kb`, with a `2.5mb`
+  parser scoped exclusively to `POST /api/knowledge` (including trailing slash),
+  and explicit `413`/`400` responses in `errorHandler.ts`.
 - BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
   bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
   7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker

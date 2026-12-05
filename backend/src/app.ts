@@ -73,9 +73,9 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   app.use(compression());
   const standardJsonParser = express.json({ limit: '100kb' });
-  const knowledgeJsonParser = express.json({ limit: '2mb' });
+  const knowledgeJsonParser = express.json({ limit: '2.5mb' });
   app.use((req, res, next) => {
-    if (req.method === 'POST' && req.path === '/api/knowledge') {
+    if (req.method === 'POST' && /^\/api\/knowledge\/?$/.test(req.path)) {
       knowledgeJsonParser(req, res, next);
       return;
     }

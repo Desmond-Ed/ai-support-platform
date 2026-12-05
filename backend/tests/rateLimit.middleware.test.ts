@@ -2,6 +2,18 @@ import express, { Router } from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('../src/controllers/conversation.controller.js', () => ({
+  ConversationController: {
+    list: vi.fn(),
+    create: vi.fn(),
+    handoff: vi.fn(),
+    listMessages: vi.fn(),
+    addMessage: vi.fn(),
+    addAgentMessage: vi.fn(),
+    markResolved: vi.fn(),
+    submitFeedback: vi.fn(),
+  },
+}));
 vi.mock('../src/routes/index.js', () => {
   const router = Router();
   router.get('/health', (_req, res) => {
@@ -28,6 +40,7 @@ vi.mock('../src/routes/index.js', () => {
 import { createApp } from '../src/app.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { createRateLimiter, normalizeClientIp } from '../src/middleware/rateLimit.js';
+import { createChatMessageRateLimiter } from '../src/routes/conversation.routes.js';
 
 describe('rateLimit middleware', () => {
   it('normalizes IPv4-mapped IPv6 and collapses IPv6 addresses to /64 prefixes (CR-03)', () => {
@@ -122,21 +135,14 @@ describe('rateLimit middleware', () => {
     ).toBe(429);
   });
 
-  it('supports custom per-user keyGenerator for AI chat endpoints (CR-05)', async () => {
+  it('enforces per-user chat message rate limiting via createChatMessageRateLimiter (CR-05, R2-02)', async () => {
     const app = express();
     app.use((req, _res, next) => {
       const userId = req.header('x-test-user');
       if (userId) req.user = { id: userId, email: 'a@b.c', role: 'CUSTOMER' };
       next();
     });
-    app.use(
-      createRateLimiter({
-        windowMs: 60_000,
-        max: 1,
-        keyPrefix: 'chat-msg',
-        keyGenerator: (req) => req.user?.id ?? normalizeClientIp(req.ip || req.socket.remoteAddress),
-      }),
-    );
+    app.use(createChatMessageRateLimiter({ windowMs: 60_000, max: 1, enableInTest: true }));
     app.post('/messages', (_req, res) => res.status(201).json({ ok: true }));
     app.use(errorHandler);
 
@@ -210,10 +216,10 @@ describe('rateLimit middleware', () => {
       error: { message: 'Request body too large' },
     });
 
-    // POST /api/knowledge accepts payloads up to 2mb (fits 500k UTF-8 chars) and rejects >2mb.
+    // POST /api/knowledge (including trailing slash) accepts payloads up to 2.5mb and rejects >2.5mb.
     const largeKnowledge = 'a'.repeat(500_000);
     const acceptedKnowledge = await request(app)
-      .post('/api/knowledge')
+      .post('/api/knowledge/')
       .set('X-Forwarded-For', '198.51.100.3')
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ content: largeKnowledge }));
@@ -223,7 +229,7 @@ describe('rateLimit middleware', () => {
       .post('/api/knowledge')
       .set('X-Forwarded-For', '198.51.100.3')
       .set('Content-Type', 'application/json')
-      .send(JSON.stringify({ content: 'a'.repeat(2_200_000) }));
+      .send(JSON.stringify({ content: 'a'.repeat(2_700_000) }));
     expect(oversizedKnowledge.status).toBe(413);
 
     // Malformed JSON returns 400.

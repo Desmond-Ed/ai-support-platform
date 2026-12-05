@@ -172,13 +172,19 @@ restored when the socket/Redis connection recovers.
   chunks concurrently. Manual retry remains Node-owned and still requires the
   document to be `FAILED`.
 - A Node-owned periodic reconciliation sweep (`startKnowledgeReconciliationSweep`,
-  default every 5 minutes with a 15-minute staleness threshold) inspects
-  unfinished `PENDING`/`PROCESSING` documents, preserves rows whose BullMQ job
-  is still active/waiting/delayed, and conditionally marks rows `FAILED`
-  (matching `ingestionAttempt` and `updatedAt <= cutoff`) when the job was lost
-  or terminated before updating the database. This prevents documents from
-  remaining stuck indefinitely after worker crashes or Redis restarts without
-  requiring a new queue or schema change.
+  initial run 30 seconds after startup then every 5 minutes with a 15-minute
+  staleness threshold) inspects unfinished `PENDING`/`PROCESSING` documents,
+  preserves rows whose BullMQ job is still active/waiting/delayed, and
+  conditionally marks rows `FAILED` (matching `ingestionAttempt` and
+  `updatedAt <= cutoff`) while recording a transactional
+  `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system audit row when the job was
+  lost or terminated before updating the database. Running once shortly after
+  startup ensures Render free-tier instances still reconcile stale rows when
+  waking from spin-down rather than waiting a full 5-minute interval. Both
+  `knowledge-ingestion` and `conversation-topic-classification` BullMQ queues
+  configure bounded Redis job retention (`removeOnComplete`: 24h / 1000 max;
+  `removeOnFail`: 7d / 1000 max) so flat-rate Valkey on `noeviction` does not
+  accumulate job keys indefinitely.
 
 ## Handoff and degraded behavior
 
@@ -463,14 +469,18 @@ owner approval before shipping.
   any particular replica count is configured; the repository does not specify
   those deployment settings.
 - **Limits:** Node enforces per-instance in-memory HTTP rate limiting on `/api`
-  and `/api/auth`, but there is no distributed Redis-backed rate limiter shared
-  across horizontal replicas and no circuit breaker around chat calls. Provider
-  retries may increase provider usage, and horizontal replicas share provider
-  quotas. PostgreSQL/pgvector capacity, Redis availability, and provider rate
-  limits therefore remain external bottlenecks. Python has no explicit
-  route/provider timeout configured in these call sites, and the 15-second Node
-  abort does not explicitly propagate a cancellation to Python/provider work;
-  server-side cancellation after a client disconnect is not verified here.
+  (per-IP), `/api/auth` (stricter per-IP, separate `/api/auth/refresh` bucket),
+  and `POST /api/conversations/:id/messages` (per-user, default 30/min), with
+  IPv6 `/64` prefix normalization, fail-closed bucket-table protection, and
+  configurable `TRUST_PROXY` hop count. There is no distributed Redis-backed
+  rate limiter shared across horizontal replicas and no circuit breaker around
+  chat calls. Provider retries may increase provider usage, and horizontal
+  replicas share provider quotas. PostgreSQL/pgvector capacity, Redis
+  availability, and provider rate limits therefore remain external bottlenecks.
+  Python has no explicit route/provider timeout configured in these call sites,
+  and the 15-second Node abort does not explicitly propagate a cancellation to
+  Python/provider work; server-side cancellation after a client disconnect is
+  not verified here.
 - The retrieved-context filter is a regex heuristic and a fail-safe, not an
   injection guarantee. It may quarantine legitimate instructional policy text
   and miss paraphrased attacks; results from a knowledge-base scan must be

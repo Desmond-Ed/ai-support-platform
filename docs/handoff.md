@@ -111,22 +111,44 @@ paid provider credentials are needed.
     `engine.io-client` -> `socket.io-client`, whose only npm-suggested fix is a
     breaking downgrade to `socket.io-client@4.2.0`; `ws` is Node-only and not
     used for browser WebSockets).
+  - Pending owner risk-acceptance sign-off for those 6 remaining transitive
+    advisories (Phase 14 Acceptance Gate item 16):
+    1. `effect <=3.22.0` (`GHSA-7589-6fvf-x4pw`, ReDoS in `Schema.TemplateLiteral`):
+       pulled in only via `@prisma/config -> prisma` CLI for config/migrations,
+       never invoked on untrusted HTTP request input. Revisit when Prisma ships
+       a 7.x patch bumping `effect` > 3.22.0 or on a planned Prisma 8 upgrade.
+    2. `ws 8.0.0-8.22.2` (`GHSA-37g9-w4hg-h9qr`, pong DoS): pulled in
+       transitively by `engine.io-client -> socket.io-client` for Node clients;
+       the browser bundle uses native browser `WebSocket`, not Node `ws`.
+       Revisit when `engine.io-client` / `socket.io-client` drops the vulnerable
+       `ws` range.
 - Per-instance HTTP rate limiting (`backend/src/middleware/rateLimit.ts`) is
-  enabled on `/api` (`RATE_LIMIT_API_MAX`, default 300/min) and `/api/auth`
-  (`RATE_LIMIT_AUTH_MAX`, default 30/min, skipping `/logout`), exempting
-  `/api/health`, and disabled by default only when `NODE_ENV=test`. JSON request
-  bodies are capped at `1mb` with explicit `413`/`400` responses in
-  `errorHandler.ts`, and `trust proxy` is set to `1` in production.
-- BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s.
-  Python only marks `FAILED` on the final attempt; the worker reconciles a
-  still-`PENDING`/`PROCESSING` document if the final HTTP attempt is aborted.
-  A Node-owned periodic reconciliation sweep (`startKnowledgeReconciliationSweep`,
-  every 5 minutes with a 15-minute staleness threshold) also marks stale
-  unfinished documents `FAILED` if their BullMQ job was lost or ended without
-  updating the database.
+  enabled on `/api` (`RATE_LIMIT_API_MAX`, default 300/min, skipping `/health`
+  and `/auth/*`), `/api/auth` (`RATE_LIMIT_AUTH_MAX`, default 30/min, skipping
+  `/logout` and `/refresh`), `/api/auth/refresh` (`RATE_LIMIT_REFRESH_MAX`,
+  default 120/min), and per-user on `POST /api/conversations/:id/messages`
+  (`RATE_LIMIT_CHAT_MAX`, default 30/min), with IPv6 `/64` prefix normalization,
+  fail-closed behavior when the bucket table is full, `morgan` + warning logs
+  for rejections, and configurable `TRUST_PROXY` (default `0`; verify hop count
+  on Render staging before setting). Disabled by default only when
+  `NODE_ENV=test`. Global JSON payloads remain capped at `100kb`, with a `2mb`
+  parser scoped exclusively to `POST /api/knowledge`, and explicit `413`/`400`
+  responses in `errorHandler.ts`.
+- BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
+  bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
+  7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker
+  reconciles a still-`PENDING`/`PROCESSING` document if the final HTTP attempt
+  is aborted. A Node-owned periodic reconciliation sweep
+  (`startKnowledgeReconciliationSweep`, initial run 30s after boot then every
+  5 minutes with a 15-minute staleness threshold) also conditionally marks
+  stale unfinished documents `FAILED` and records a transactional
+  `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system audit when their BullMQ job
+  was lost or terminated before updating the database.
 - Topic classification uses the BullMQ-safe colon-free job ID
   `classify-<conversationId>` (fixed from `classify:<conversationId>`, which
-  BullMQ v6 rejected with `Custom Id cannot contain :`).
+  BullMQ v6 rejected with `Custom Id cannot contain :`) with the same bounded
+  Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`: 7d /
+  1000 max).
 - Refresh tokens are stored as SHA-256 hashes; rotation uses a conditional
   revoke so concurrent requests cannot rotate one token twice.
 - Registration never accepts a role and creates CUSTOMER accounts.
@@ -164,29 +186,37 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend: 21 test files / 168 Vitest tests pass (`74.69%` stmts, `61.25%`
-  branch, `64.89%` funcs, `74.93%` lines), TypeScript build, `typecheck:seed`,
-  and ESLint (0 errors, 0 warnings) pass on `phase14-hardening`.
-- Backend integration: 11+ DB-backed tests previously passed against isolated
-  PostgreSQL on `main` / CI; not re-run in this branch pass (isolated E2E stack
-  was not started).
+- Backend unit + coverage: 21 test files / 173 Vitest tests pass (`76.04%`
+  stmts, `63.61%` branch, `65.81%` funcs, `76.54%` lines), TypeScript build,
+  `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on
+  `phase14-hardening`.
+- Backend integration: 2 test files / 29 DB-backed tests pass against isolated
+  PostgreSQL (`localhost:5433`) with aligned Prisma `7.10.1`, including
+  `knowledge ingestion stale reconciliation persistence`.
 - AI service: 96 passed, 1 skipped (opt-in pgvector DB integration test) with
-  `90.26%` combined coverage (>= 88% threshold); Ruff passes.
+  `90.26%` combined coverage (>= 88% threshold); Ruff passes. Opt-in
+  `tests/test_retrieval_integration.py` also passed (`1 passed`) separately
+  against the isolated database with `EMBEDDINGS_PROVIDER=openai`.
 - Frontend: TypeScript/Vite build and ESLint pass.
-- E2E: Playwright suite was not re-run on `phase14-hardening` (previous CI runs
-  on `main` passed; re-run against `docker-compose.e2e.yml` before merge).
-- Migration: no new schema migration in `phase14-hardening`; existing 4
-  migrations previously verified on clean and forward upgrade paths.
-- Known Phase 14 Acceptance Gate gaps remaining:
+- E2E: all 39 Playwright tests passed (`39 passed`, 2 workers) against the
+  isolated `docker-compose.e2e.yml` stack; live Redis confirmed completed
+  `classify-<conversationId>` topic-classification jobs with zero BullMQ jobId
+  errors in backend logs.
+- Migration: no new schema migration in `phase14-hardening`; all 4 committed
+  migrations applied cleanly to the isolated E2E PostgreSQL database under
+  Prisma `7.10.1`.
+- Known Phase 14 Acceptance Gate items remaining:
   - Item 4 (browser storage): `frontend/src/App.tsx` still persists `accessToken`,
     `userRole`, and `userId` in `localStorage` (and `e2e/support/fixtures.ts`
     asserts it); removing `localStorage` storage requires touching auth refresh
     hydration and E2E fixtures with owner confirmation.
-  - Item 16 (dependency audit): remaining breaking-only transitive advisories in
-    `prisma` (`effect`) and `socket.io-client` (`ws`).
+  - Item 16 (dependency audit): 6 breaking-only transitive advisories in
+    `prisma` (`effect`) and `socket.io-client` (`ws`) documented above awaiting
+    owner risk-acceptance sign-off.
   - Item 18 (hosted deploy): no hosted Render/Neon/Vercel/Valkey deployment has
-    been executed yet; Aiven Valkey `noeviction` and live TLS handshakes remain
-    unverified against provider accounts.
+    been executed yet; `TRUST_PROXY` hop count on Render, Aiven Valkey
+    `noeviction`, and live TLS handshakes remain unverified against provider
+    accounts.
 - Remaining future work: hosted deployment secrets & verification, external
   tracing, durable cost aggregation (Phase 15), and distributed Redis-backed
   rate limiting if scaling horizontally across multiple backend replicas.

@@ -165,36 +165,48 @@
 - BullMQ ingestion now uses 4 attempts with exponential backoff, communicates
   attempt state to Python, writes `FAILED` only on the final attempt, and
   reconciles a still-unfinished document if the final HTTP attempt is aborted.
-- Node-owned periodic reconciliation sweep marks stale `PENDING`/`PROCESSING`
-  knowledge documents `FAILED` when their BullMQ job is missing or terminal.
-- Topic classification BullMQ job ID uses colon-free `classify-<conversationId>`
-  format so BullMQ v6 accepts it cleanly.
-- Per-instance HTTP rate limiting protects `/api` and `/api/auth` (exempting
-  `/api/health` and `/api/auth/logout`), JSON payloads are capped at `1mb` with
-  explicit `413`/`400` responses, and non-breaking `npm audit fix` advisories in
-  backend and frontend are remediated.
+- Node-owned periodic reconciliation sweep runs 30s after startup and then
+  every 5 minutes, marking stale `PENDING`/`PROCESSING` knowledge documents
+  `FAILED` with a transactional `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system
+  audit when their BullMQ job is missing or terminal.
+- Both BullMQ queues (`knowledge-ingestion` and
+  `conversation-topic-classification`) enforce bounded Redis retention
+  (`removeOnComplete` / `removeOnFail`), and topic classification uses
+  colon-free `classify-<conversationId>` job IDs.
+- Per-instance HTTP rate limiting protects `/api`, `/api/auth`,
+  `/api/auth/refresh`, and per-user `POST /api/conversations/:id/messages`
+  (exempting `/api/health` and `/api/auth/logout`), with IPv6 `/64`
+  normalization, fail-closed capacity protection, configurable `TRUST_PROXY`,
+  100kb global / 2mb `POST /api/knowledge` JSON payload limits, and
+  non-breaking `npm audit fix` remediation.
 
 ## Remaining next
 
 1. Decide and implement in-memory frontend access-token handling (removing
    `localStorage` token persistence to satisfy Phase 14 Acceptance Gate item 4;
    touches auth refresh hydration and E2E login helpers).
-2. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
-   secrets, and verify live TLS handshakes and Redis `noeviction`.
-3. Add external tracing and durable cost aggregation (Phase 15).
-4. Extend CI beyond Chromium to cross-browser runs if the product requires it.
+2. Sign off on risk acceptance for the 6 remaining breaking-only transitive
+   advisories (`prisma -> effect`, `socket.io-client -> ws`) or schedule major
+   upgrades.
+3. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
+   secrets, verify Render `TRUST_PROXY` hop count, live TLS handshakes, and
+   Redis `noeviction`.
+4. Add external tracing and durable cost aggregation (Phase 15).
+5. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 
 ## Phase validation record
 
-- Backend: 21 test files / 168 Vitest tests passed (`74.69%` stmts, `61.25%`
-  branch, `64.89%` funcs, `74.93%` lines); TypeScript build, `typecheck:seed`,
+- Backend: 21 test files / 173 Vitest tests passed (`76.04%` stmts, `63.61%`
+  branch, `65.81%` funcs, `76.54%` lines); TypeScript build, `typecheck:seed`,
   and ESLint (0 errors, 0 warnings) passed on `phase14-hardening`.
-- Backend integration: DB-backed tests previously passed on `main` / CI; not
-  re-run in this branch pass.
+- Backend integration: 2 test files / 29 DB-backed tests passed against isolated
+  PostgreSQL (`localhost:5433`) with Prisma `7.10.1`.
 - AI service: 96 pytest tests passed, 1 skipped (opt-in pgvector DB test) with
-  `90.26%` combined coverage; Ruff passed.
+  `90.26%` combined coverage; Ruff passed. Opt-in DB retrieval test passed
+  separately (`1 passed`, `EMBEDDINGS_PROVIDER=openai`).
 - Frontend: TypeScript/Vite build and ESLint passed.
-- E2E: previously passed on `main` / CI; not re-run on `phase14-hardening` yet.
+- E2E: 39 Playwright tests passed (`39 passed`, 2 workers) against isolated
+  `docker-compose.e2e.yml`.
 - Deployment preparation is implemented, but no hosted Render/Neon/Vercel
   deployment has been executed yet.
 

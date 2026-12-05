@@ -141,8 +141,44 @@ export type SendMessageResponse = {
   degraded?: boolean;
 };
 
-async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiUrl}/api${path}`, {
+type AuthLifecycleHandlers = {
+  onTokenRefreshed: (accessToken: string) => void;
+  onSessionExpired: () => void;
+};
+
+let authHandlers: AuthLifecycleHandlers | null = null;
+let pendingRefresh: Promise<string | null> | null = null;
+
+export function configureAuthHandlers(handlers: AuthLifecycleHandlers | null): void {
+  authHandlers = handlers;
+}
+
+async function refreshAccessToken(notify = true): Promise<string | null> {
+  if (pendingRefresh) return pendingRefresh;
+  pendingRefresh = (async () => {
+    const refreshResponse = await fetch(`${apiUrl}/api/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!refreshResponse.ok) {
+      return null;
+    }
+    const { accessToken } = (await refreshResponse.json()) as { accessToken?: string };
+    if (!accessToken) return null;
+    if (notify) {
+      authHandlers?.onTokenRefreshed(accessToken);
+    }
+    return accessToken;
+  })()
+    .catch(() => null)
+    .finally(() => {
+      pendingRefresh = null;
+    });
+  return pendingRefresh;
+}
+
+async function fetchWithToken(token: string, path: string, init?: RequestInit): Promise<Response> {
+  return fetch(`${apiUrl}/api${path}`, {
     ...init,
     credentials: 'include',
     headers: {
@@ -151,6 +187,22 @@ async function request<T>(token: string, path: string, init?: RequestInit): Prom
       ...init?.headers,
     },
   });
+}
+
+async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+  let response = await fetchWithToken(token, path, init);
+
+  if (response.status === 401) {
+    const nextToken = await refreshAccessToken(true);
+    if (nextToken) {
+      response = await fetchWithToken(nextToken, path, init);
+      if (response.status === 401) {
+        authHandlers?.onSessionExpired();
+      }
+    } else {
+      authHandlers?.onSessionExpired();
+    }
+  }
 
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -190,18 +242,14 @@ function queryString(params: Record<string, string | number | undefined>): strin
 let pendingSessionRestore: Promise<AuthResponse | null> | null = null;
 
 export const api = {
+  refreshAccessToken: () => refreshAccessToken(true),
   restoreSession: (): Promise<AuthResponse | null> => {
     if (pendingSessionRestore) return pendingSessionRestore;
     pendingSessionRestore = (async () => {
-      const refreshResponse = await fetch(`${apiUrl}/api/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (!refreshResponse.ok) {
+      const accessToken = await refreshAccessToken(false);
+      if (!accessToken) {
         return null;
       }
-      const { accessToken } = (await refreshResponse.json()) as { accessToken: string };
-      if (!accessToken) return null;
 
       const meResponse = await fetch(`${apiUrl}/api/users/me`, {
         credentials: 'include',

@@ -100,28 +100,13 @@ paid provider credentials are needed.
 - Production seeding requires explicit `SEED_ADMIN_EMAIL` and
   `SEED_ADMIN_PASSWORD`; it creates only that admin and never the known
   development accounts.
-- Non-breaking `npm audit fix` was applied to `backend` and `frontend` on
+- Non-breaking `npm audit fix` and SemVer-compatible `overrides` were applied
+  to `backend` (`effect: ^3.22.6`) and `frontend` (`ws: ^8.23.1`) on
   `phase14-hardening`:
-  - Backend dependencies (production and dev): 0 critical, 0 moderate, 3 high
-    (all transitive via `effect` <=3.22.0 -> `@prisma/config` -> `prisma` CLI,
-    whose only npm-suggested fix is a breaking downgrade to `prisma@6.12.0`).
+  - Backend dependencies: `found 0 vulnerabilities` (529 packages).
     `@prisma/client`, `@prisma/adapter-pg`, and `prisma` are aligned on `7.10.1`,
     and `vitest` / `@vitest/coverage-v8` are aligned on `4.1.12`.
-  - Frontend dependencies: 0 critical, 3 high (all transitive via `ws` ->
-    `engine.io-client` -> `socket.io-client`, whose only npm-suggested fix is a
-    breaking downgrade to `socket.io-client@4.2.0`; `ws` is Node-only and not
-    used for browser WebSockets).
-  - Pending owner risk-acceptance sign-off for those 6 remaining transitive
-    advisories (Phase 14 Acceptance Gate item 16):
-    1. `effect <=3.22.0` (`GHSA-7589-6fvf-x4pw`, ReDoS in `Schema.TemplateLiteral`):
-       pulled in only via `@prisma/config -> prisma` CLI for config/migrations,
-       never invoked on untrusted HTTP request input. Revisit when Prisma ships
-       a 7.x patch bumping `effect` > 3.22.0 or on a planned Prisma 8 upgrade.
-    2. `ws 8.0.0-8.22.2` (`GHSA-37g9-w4hg-h9qr`, pong DoS): pulled in
-       transitively by `engine.io-client -> socket.io-client` for Node clients;
-       the browser bundle uses native browser `WebSocket`, not Node `ws`.
-       Revisit when `engine.io-client` / `socket.io-client` drops the vulnerable
-       `ws` range.
+  - Frontend dependencies: `found 0 vulnerabilities` (244 packages).
 - Per-instance HTTP rate limiting (`backend/src/middleware/rateLimit.ts`) is
   enabled on `/api` (`RATE_LIMIT_API_MAX`, default 300/min, skipping `/health`
   and `/auth/*`), `/api/auth` (`RATE_LIMIT_AUTH_MAX`, default 30/min, skipping
@@ -129,11 +114,12 @@ paid provider credentials are needed.
   default 120/min), and per-user on `POST /api/conversations/:id/messages`
   (`RATE_LIMIT_CHAT_MAX`, default 30/min), with IPv6 `/64` prefix normalization,
   fail-closed behavior when the bucket table is full, `morgan` + warning logs
-  for rejections, and configurable `TRUST_PROXY` (default `0`; verify hop count
-  on Render staging before setting). Disabled by default only when
-  `NODE_ENV=test`. Global JSON payloads remain capped at `100kb`, with a `2.5mb`
-  parser scoped exclusively to `POST /api/knowledge` (including trailing slash),
-  and explicit `413`/`400` responses in `errorHandler.ts`.
+  for rejections, and `TRUST_PROXY` (defaults to `0` locally; required when
+  `NODE_ENV=production` so startup fails fast if unset behind a reverse proxy).
+  Disabled by default only when `NODE_ENV=test`. Global JSON payloads remain
+  capped at `100kb`, with a `2.5mb` parser scoped exclusively to
+  `POST /api/knowledge` (including trailing slash), and explicit `413`/`400`
+  responses in `errorHandler.ts`.
 - BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
   bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
   7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker
@@ -150,11 +136,17 @@ paid provider credentials are needed.
   Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`: 7d /
   1000 max).
 - Refresh tokens are stored as SHA-256 hashes; rotation uses a conditional
-  revoke so concurrent requests cannot rotate one token twice. Frontend access
-  tokens live in React memory only (zero `localStorage`/`sessionStorage`); page
-  reloads rehydrate via single-flight `POST /api/auth/refresh` +
-  `GET /api/users/me` using the `httpOnly` refresh cookie (`sameSite: 'none';
-  secure: true` in production for Vercel/Render cross-site HTTPS, `lax` locally).
+  revoke so concurrent requests cannot rotate one token twice, with a 30-second
+  grace window (`REFRESH_REUSE_GRACE_MS`) so concurrent multi-tab restores get
+  `401` without revoking all sessions (reuse beyond 30s still revokes all user
+  sessions). `POST /api/auth/refresh` and `POST /api/auth/logout` require an
+  allowlisted `Origin` header (`403` otherwise). Frontend access tokens live in
+  React memory only (zero `localStorage`/`sessionStorage`); page reloads
+  rehydrate via single-flight `POST /api/auth/refresh` + `GET /api/users/me`
+  using the `httpOnly` refresh cookie (`sameSite: 'none'; secure: true` in
+  production, `lax` locally), the login form stays disabled until session
+  restore finishes, and `401` responses trigger a single-flight refresh +
+  single retry (signing out cleanly if refresh fails).
 - Registration never accepts a role and creates CUSTOMER accounts.
 - Access-token roles are stateless and can remain stale until expiry.
 - Knowledge document creation persists PENDING before enqueueing ingestion with
@@ -190,8 +182,8 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend unit + coverage: 21 test files / 173 Vitest tests pass (`76.04%`
-  stmts, `63.61%` branch, `65.81%` funcs, `76.54%` lines), TypeScript build,
+- Backend unit + coverage: 23 test files / 182 Vitest tests pass (`76.65%`
+  stmts, `65.23%` branch, `67.48%` funcs, `77.16%` lines), TypeScript build,
   `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on
   `phase14-hardening`.
 - Backend integration: 2 test files / 29 DB-backed tests pass against isolated
@@ -202,21 +194,21 @@ paid provider credentials are needed.
   `tests/test_retrieval_integration.py` also passed (`1 passed`) separately
   against the isolated database with `EMBEDDINGS_PROVIDER=openai`.
 - Frontend: TypeScript/Vite build and ESLint pass.
-- E2E: all 39 Playwright tests passed (`39 passed`, 2 workers) against the
+- Dependency audits: `0` vulnerabilities in both `backend` and `frontend`.
+- E2E: all 41 Playwright tests passed (`41 passed`, 2 workers) against the
   isolated `docker-compose.e2e.yml` stack, verifying zero browser-storage token
-  persistence, httpOnly refresh-cookie reload hydration, logout cookie clearing,
-  and live Redis `classify-<conversationId>` topic-classification jobs.
+  persistence, httpOnly refresh-cookie reload hydration, login-form gating
+  during session restore, 401 single-flight refresh/retry + expiry sign-out,
+  logout cookie clearing, and live Redis `classify-<conversationId>` jobs.
 - Migration: no new schema migration in `phase14-hardening`; all 4 committed
   migrations applied cleanly to the isolated E2E PostgreSQL database under
   Prisma `7.10.1`.
 - Known Phase 14 Acceptance Gate items remaining:
-  - Item 16 (dependency audit): 6 breaking-only transitive advisories in
-    `prisma` (`effect`) and `socket.io-client` (`ws`) documented above awaiting
-    owner risk-acceptance sign-off.
-  - Item 18 (hosted deploy): no hosted Render/Neon/Vercel/Valkey deployment has
-    been executed yet; `TRUST_PROXY` hop count on Render, Aiven Valkey
-    `noeviction`, and live TLS handshakes remain unverified against provider
-    accounts.
+  - Item 18 (hosted deploy & hosting plan): Render and Neon are approved in
+    `AGENTS.md`, while Vercel and Aiven Valkey are **not** approved and the
+    hosting plan will be revisited before hosted deployment (also addressing
+    cross-site cookie / Safari ITP topology, `TRUST_PROXY` hop count on Render,
+    Redis `noeviction`, and live TLS handshakes).
 - Remaining future work: hosted deployment secrets & verification, external
   tracing, durable cost aggregation (Phase 15), and distributed Redis-backed
   rate limiting if scaling horizontally across multiple backend replicas.

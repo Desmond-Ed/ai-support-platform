@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import compression from 'compression';
 import { env } from './config/env.js';
+import { getAllowedCorsOrigins } from './config/cors.js';
 import { router } from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
@@ -25,10 +26,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     app.set('trust proxy', trustProxy);
   }
 
-  const corsOrigins = [
-    ...env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
-    ...(env.NODE_ENV === 'development' ? ['http://localhost:8080'] : []),
-  ];
+  const corsOrigins = getAllowedCorsOrigins();
 
   app.use(helmet());
   app.use(

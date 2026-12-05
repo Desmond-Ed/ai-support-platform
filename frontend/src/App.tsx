@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type AgentQueueAnalytics, type AnalyticsOverview, type Notification, type Ticket } from './services/api';
+import {
+  api,
+  configureAuthHandlers,
+  type AgentQueueAnalytics,
+  type AnalyticsOverview,
+  type Notification,
+  type Ticket,
+} from './services/api';
 import { createSocket } from './services/socket';
 import { CustomerChat } from './components/CustomerChat';
 import { OperationsDashboard } from './components/admin/OperationsDashboard';
@@ -25,6 +32,31 @@ function App() {
   const [priority, setPriority] = useState<Ticket['priority']>('MEDIUM');
   const [isCreatingTicket, setIsCreatingTicket] = useState(false);
   const [isSocketConnected, setIsSocketConnected] = useState(false);
+
+  function clearLocalSession() {
+    setToken('');
+    setRole('');
+    setUserId('');
+    setIsRestoringSession(false);
+    setOverview(null);
+    setAgentQueue(null);
+    setNotifications([]);
+    setTickets([]);
+    setIsSocketConnected(false);
+  }
+
+  useEffect(() => {
+    configureAuthHandlers({
+      onTokenRefreshed: (nextToken) => {
+        setToken(nextToken);
+      },
+      onSessionExpired: () => {
+        sessionVersionRef.current += 1;
+        clearLocalSession();
+      },
+    });
+    return () => configureAuthHandlers(null);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -82,6 +114,19 @@ function App() {
     socket.on('disconnect', () => {
       if (active) setIsSocketConnected(false);
     });
+    socket.on('connect_error', (socketError) => {
+      if (!active) return;
+      setIsSocketConnected(false);
+      if (/unauthorized|expired|token|auth/i.test(socketError.message)) {
+        void api.refreshAccessToken().then((nextToken) => {
+          if (!active) return;
+          if (!nextToken) {
+            sessionVersionRef.current += 1;
+            clearLocalSession();
+          }
+        });
+      }
+    });
     socket.on('notification', (event) => {
       setNotifications((current) => [
         {
@@ -104,6 +149,7 @@ function App() {
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isRestoringSession) return;
     setError('');
     setIsLoggingIn(true);
 
@@ -129,21 +175,17 @@ function App() {
     } catch {
       // The local session is still cleared so a network failure cannot trap the user.
     }
-    setToken('');
-    setRole('');
-    setUserId('');
-    setIsRestoringSession(false);
-    setOverview(null);
-    setAgentQueue(null);
-    setNotifications([]);
-    setTickets([]);
-    setIsSocketConnected(false);
+    clearLocalSession();
   }
 
   async function markAllRead() {
     if (!token) return;
-    await api.markAllNotificationsRead(token);
-    setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
+    try {
+      await api.markAllNotificationsRead(token);
+      setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
+    } catch (readError) {
+      setError(readError instanceof Error ? readError.message : 'Unable to mark notifications read');
+    }
   }
 
   async function createTicket(event: FormEvent<HTMLFormElement>) {
@@ -208,7 +250,8 @@ function App() {
             <form className="flex flex-wrap justify-end gap-2" onSubmit={login}>
               <input
                 aria-label="Email"
-                className="w-52 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-400"
+                className="w-52 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-400 disabled:opacity-60"
+                disabled={isRestoringSession || isLoggingIn}
                 placeholder="Email"
                 type="email"
                 value={email}
@@ -217,15 +260,20 @@ function App() {
               />
               <input
                 aria-label="Password"
-                className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-400"
+                className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-400 disabled:opacity-60"
+                disabled={isRestoringSession || isLoggingIn}
                 placeholder="Password"
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 required
               />
-              <button className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60" disabled={isLoggingIn} type="submit">
-                {isLoggingIn ? 'Signing in...' : 'Sign in'}
+              <button
+                className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60"
+                disabled={isRestoringSession || isLoggingIn}
+                type="submit"
+              >
+                {isRestoringSession ? 'Checking session...' : isLoggingIn ? 'Signing in...' : 'Sign in'}
               </button>
             </form>
           )}

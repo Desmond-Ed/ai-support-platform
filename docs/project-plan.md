@@ -186,27 +186,27 @@
 
 ## Remaining next
 
-1. Sign off on risk acceptance for the 6 remaining breaking-only transitive
-   advisories (`prisma -> effect`, `socket.io-client -> ws`) or schedule major
-   upgrades.
-2. Execute hosted Vercel/Render/Neon/Valkey deployment, configure production
-   secrets, verify Render `TRUST_PROXY` hop count, live TLS handshakes, and
-   Redis `noeviction`.
-3. Add external tracing and durable cost aggregation (Phase 15).
-4. Extend CI beyond Chromium to cross-browser runs if the product requires it.
+1. Revisit the hosting plan (Render and Neon are approved; Vercel and Aiven
+   Valkey are not approved), choose a same-site topology if possible so refresh
+   cookies can remain `SameSite=Lax`, and execute hosted deployment with
+   verified `TRUST_PROXY` hop count, live TLS handshakes, and Redis `noeviction`.
+2. Add external tracing and durable cost aggregation (Phase 15).
+3. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 
 ## Phase validation record
 
-- Backend: 21 test files / 173 Vitest tests passed (`76.04%` stmts, `63.61%`
-  branch, `65.81%` funcs, `76.54%` lines); TypeScript build, `typecheck:seed`,
-  and ESLint (0 errors, 0 warnings) passed on `phase14-hardening`.
+- Backend: 23 test files / 182 Vitest tests passed (`76.65%` stmts, `65.23%`
+  branch, `67.48%` funcs, `77.16%` lines); TypeScript build, `typecheck:seed`,
+  ESLint (0 errors, 0 warnings), and `npm audit` (0 vulnerabilities) passed on
+  `phase14-hardening`.
 - Backend integration: 2 test files / 29 DB-backed tests passed against isolated
   PostgreSQL (`localhost:5433`) with Prisma `7.10.1`.
 - AI service: 96 pytest tests passed, 1 skipped (opt-in pgvector DB test) with
   `90.26%` combined coverage; Ruff passed. Opt-in DB retrieval test passed
   separately (`1 passed`, `EMBEDDINGS_PROVIDER=openai`).
-- Frontend: TypeScript/Vite build and ESLint passed.
-- E2E: 39 Playwright tests passed (`39 passed`, 2 workers) against isolated
+- Frontend: TypeScript/Vite build, ESLint, and `npm audit` (0 vulnerabilities)
+  passed.
+- E2E: 41 Playwright tests passed (`41 passed`, 2 workers) against isolated
   `docker-compose.e2e.yml`.
 - Deployment preparation is implemented, but no hosted Render/Neon/Vercel
   deployment has been executed yet.

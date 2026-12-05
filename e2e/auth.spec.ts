@@ -92,6 +92,84 @@ test.describe('Authentication', () => {
     await expectSignedOut(page);
   });
 
+  test('login form stays disabled until initial session restore completes (F-13)', async ({ page }) => {
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+
+    await page.route('**/api/auth/refresh', async (route) => {
+      await refreshGate;
+      await route.continue();
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-session-ready', 'false');
+    await expect(page.getByLabel('Email')).toBeDisabled();
+    await expect(page.getByLabel('Password')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Checking session...' })).toBeDisabled();
+
+    releaseRefresh();
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-session-ready', 'true');
+    await expect(page.getByLabel('Email')).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  });
+
+  test('401 on an authenticated API call triggers single-flight refresh and retries once, or signs out when refresh fails (F-05)', async ({
+    page,
+  }) => {
+    await loginSeeded(page, 'CUSTOMER');
+
+    // Simulate an expired access token on the next PATCH /api/notifications/read-all
+    let interceptedOnce = false;
+    await page.route('**/api/notifications/read-all', async (route) => {
+      if (!interceptedOnce) {
+        interceptedOnce = true;
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Token expired' } }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    const refreshResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/auth/refresh') && response.request().method() === 'POST',
+    );
+    const retryResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/notifications/read-all') && response.status() === 200,
+    );
+
+    await page.getByRole('button', { name: 'Mark all read' }).click();
+    expect((await refreshResponse).status()).toBe(200);
+    expect((await retryResponse).status()).toBe(200);
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-authenticated', 'true');
+
+    // Now force both the API call and refresh to return 401 -> user should be signed out
+    await page.unroute('**/api/notifications/read-all');
+    await page.route('**/api/notifications/read-all', (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Token expired' } }),
+      }),
+    );
+    await page.route('**/api/auth/refresh', (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Refresh expired' } }),
+      }),
+    );
+
+    await page.getByRole('button', { name: 'Mark all read' }).click();
+    await expectSignedOut(page);
+  });
+
   test('server rejects customer access to agent and admin operations', async ({ request }) => {
     const customer = await apiLogin(request, SEEDED_USERS.CUSTOMER);
 

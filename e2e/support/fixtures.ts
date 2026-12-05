@@ -48,6 +48,7 @@ export async function login(
   role: Role,
 ): Promise<void> {
   await page.goto(FRONTEND_URL);
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-session-ready', 'true');
 
   const loginResponse = page.waitForResponse(isLoginResponse);
   await page.getByLabel('Email').fill(credentials.email);

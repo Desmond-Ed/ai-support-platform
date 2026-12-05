@@ -72,6 +72,9 @@
     "typescript-eslint": "^8.66.0",
     "vitest": "^4.1.12"
   },
+  "overrides": {
+    "effect": "^3.22.6"
+  },
   "allowScripts": {
     "@prisma/engines@7.10.1": true,
     "bcrypt@6.0.0": true,

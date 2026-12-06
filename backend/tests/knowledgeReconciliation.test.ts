@@ -7,6 +7,8 @@ const auditRecord = vi.hoisted(() => vi.fn());
 const knowledgeRepository = vi.hoisted(() => ({
   findStaleUnfinished: vi.fn(),
   markStaleIngestionFailed: vi.fn(),
+  markIngestionProcessingIfUnfinished: vi.fn(),
+  markIngestionReadyIfUnfinished: vi.fn(),
   markIngestionFailedIfUnfinished: vi.fn(),
 }));
 const logger = vi.hoisted(() => ({
@@ -43,6 +45,7 @@ vi.mock('../src/queues/redisConnection.js', () => ({
 
 import {
   knowledgeIngestionJobOptions,
+  processKnowledgeIngestionJob,
   reconcileStuckKnowledgeDocuments,
   startKnowledgeReconciliationSweep,
 } from '../src/queues/knowledgeQueue.js';
@@ -222,5 +225,77 @@ describe('reconcileStuckKnowledgeDocuments', () => {
       ['doc-active-1', 'doc-active-2'],
     );
     expect(auditRecord).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('processKnowledgeIngestionJob (Node-owned status transitions, Gate 7 / F-11)', () => {
+  it('marks PROCESSING, calls Python ingest, and marks READY conditionally on success', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: 'READY', documentId: 'doc-1', chunkCount: 3 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    try {
+      const result = await processKnowledgeIngestionJob({
+        data: { documentId: 'doc-1' },
+        attemptsMade: 0,
+        opts: { attempts: 4 },
+      });
+
+      expect(result).toEqual({ status: 'READY', documentId: 'doc-1', chunkCount: 3 });
+      expect(knowledgeRepository.markIngestionProcessingIfUnfinished).toHaveBeenCalledWith('doc-1');
+      expect(knowledgeRepository.markIngestionReadyIfUnfinished).toHaveBeenCalledWith('doc-1');
+      expect(knowledgeRepository.markIngestionFailedIfUnfinished).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('leaves document unfinished on intermediate retry failure', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('provider rate limited', { status: 503 }),
+    );
+
+    try {
+      await expect(
+        processKnowledgeIngestionJob({
+          data: { documentId: 'doc-2' },
+          attemptsMade: 0,
+          opts: { attempts: 4 },
+        }),
+      ).rejects.toThrow(/AI ingestion failed \(503\)/);
+
+      expect(knowledgeRepository.markIngestionProcessingIfUnfinished).toHaveBeenCalledWith('doc-2');
+      expect(knowledgeRepository.markIngestionReadyIfUnfinished).not.toHaveBeenCalled();
+      expect(knowledgeRepository.markIngestionFailedIfUnfinished).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('marks FAILED conditionally when final retry is exhausted', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('embedding failure', { status: 500 }),
+    );
+
+    try {
+      await expect(
+        processKnowledgeIngestionJob({
+          data: { documentId: 'doc-3' },
+          attemptsMade: 3,
+          opts: { attempts: 4 },
+        }),
+      ).rejects.toThrow(/AI ingestion failed \(500\)/);
+
+      expect(knowledgeRepository.markIngestionReadyIfUnfinished).not.toHaveBeenCalled();
+      expect(knowledgeRepository.markIngestionFailedIfUnfinished).toHaveBeenCalledWith(
+        'doc-3',
+        expect.stringContaining('AI ingestion failed (500)'),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

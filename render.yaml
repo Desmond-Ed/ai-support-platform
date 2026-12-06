@@ -1,0 +1,95 @@
+# Render Blueprint — 100% Free All-Render + Neon topology (approved stack)
+# See docs/deployment.md for Neon Postgres setup, secret values, and post-deploy verification.
+# Note: After deploying, update `routes[0].destination` on `ai-support-frontend` if Render
+# assigns a suffixed hostname to `ai-support-backend`.
+
+services:
+  - type: keyvalue
+    name: ai-support-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: web
+    name: ai-support-ai
+    runtime: docker
+    plan: free
+    rootDir: ai-service
+    dockerfilePath: ./Dockerfile.prod
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: EMBEDDINGS_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: openai_compatible
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: ai-support-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.prod
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render Static Site rewrite adds a proxy hop in front of Render's edge proxy.
+      # Verify req.ip on live staging and adjust (1 or 2) if needed.
+      - key: TRUST_PROXY
+        value: "2"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: ai-support-redis
+          property: connectionString
+      - key: AI_SERVICE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 7d
+      - key: KNOWLEDGE_INGESTION_ATTEMPTS
+        value: "4"
+
+  - type: web
+    name: ai-support-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      # Empty VITE_API_URL routes REST API calls to same-origin /api/*, which Render
+      # rewrites to ai-support-backend so refresh cookies remain first-party SameSite=Lax.
+      - key: VITE_API_URL
+        value: ""
+      - key: VITE_SOCKET_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://ai-support-backend.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html

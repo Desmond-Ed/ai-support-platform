@@ -122,6 +122,26 @@ export const KnowledgeDocumentRepository = {
     });
   },
 
+  async markIngestionProcessingIfUnfinished(documentId: string, db: Db = prisma) {
+    return db.knowledgeDocument.updateMany({
+      where: {
+        id: documentId,
+        status: { in: ['PENDING', 'PROCESSING'] },
+      },
+      data: { status: 'PROCESSING' },
+    });
+  },
+
+  async markIngestionReadyIfUnfinished(documentId: string, db: Db = prisma) {
+    return db.knowledgeDocument.updateMany({
+      where: {
+        id: documentId,
+        status: { in: ['PENDING', 'PROCESSING'] },
+      },
+      data: { status: 'READY', errorMessage: null },
+    });
+  },
+
   async markIngestionFailedIfUnfinished(
     documentId: string,
     errorMessage: string,

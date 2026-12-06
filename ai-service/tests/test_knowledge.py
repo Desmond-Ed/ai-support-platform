@@ -55,7 +55,7 @@ def test_ingestion_links_chunks_to_document_and_replaces_prior_chunks(monkeypatc
 
     result = asyncio.run(knowledge.ingest_knowledge_document({"documentId": "document-1"}))
 
-    assert result == {"status": "READY", "documentId": "document-1"}
+    assert result == {"status": "READY", "documentId": "document-1", "chunkCount": 1}
     chunk_insert = next(
         (sql, params)
         for sql, params in connection.cursor_instance.executions
@@ -65,6 +65,11 @@ def test_ingestion_links_chunks_to_document_and_replaces_prior_chunks(monkeypatc
     assert chunk_insert[1] == ("document-1", "Refund policy details.", 0)
     assert any(
         'DELETE FROM knowledge_chunks WHERE "documentId" = %s' in sql
+        for sql, _params in connection.cursor_instance.executions
+    )
+    # Gate item 7 / Option A: Python never writes knowledge_documents application state.
+    assert not any(
+        "UPDATE knowledge_documents" in sql
         for sql, _params in connection.cursor_instance.executions
     )
 
@@ -82,23 +87,7 @@ def _set_up_failing_ingestion(monkeypatch):
     return connection
 
 
-def test_intermediate_ingestion_failure_leaves_status_for_retry(monkeypatch) -> None:
-    connection = _set_up_failing_ingestion(monkeypatch)
-
-    with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(
-            knowledge.ingest_knowledge_document(
-                {"documentId": "document-1", "attempt": 1, "maxAttempts": 3}
-            )
-        )
-
-    assert exc_info.value.status_code == 500
-    assert not any(
-        "status = 'FAILED'" in sql for sql, _params in connection.cursor_instance.executions
-    )
-
-
-def test_final_ingestion_failure_marks_document_failed(monkeypatch) -> None:
+def test_ingestion_failure_raises_500_without_writing_application_tables(monkeypatch) -> None:
     connection = _set_up_failing_ingestion(monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -109,9 +98,8 @@ def test_final_ingestion_failure_marks_document_failed(monkeypatch) -> None:
         )
 
     assert exc_info.value.status_code == 500
-    failure_update = next(
-        (sql, params)
-        for sql, params in connection.cursor_instance.executions
-        if "status = 'FAILED'" in sql
+    assert "embedding provider unavailable" in str(exc_info.value.detail)
+    assert not any(
+        "UPDATE knowledge_documents" in sql
+        for sql, _params in connection.cursor_instance.executions
     )
-    assert failure_update[1] == ("embedding provider unavailable", "document-1")

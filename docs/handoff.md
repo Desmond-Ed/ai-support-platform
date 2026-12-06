@@ -7,7 +7,7 @@ with all 5 GitHub Actions CI jobs passing). The repository (customer-to-agent
 workflow, operational analytics, realtime notifications, route role matrix,
 groundedness evaluation, prompt-injection quarantine, audit visibility, and
 knowledge moderation) is implemented and verified locally and in hosted CI.
-Hosting plan revisit (Phase 14 Gate items 1 & 18) is pending owner decision;
+Deployment targets 100% free All-Render + Neon (`render.yaml` Blueprint);
 see `docs/deployment.md`.
 
 - Backend: Node.js/Express/TypeScript under `backend/`, API prefix `/api`.
@@ -78,10 +78,12 @@ paid provider credentials are needed.
 
 ## Important implementation notes
 
-- Deployment target is Vercel (frontend), Render free Docker Web Services
-  (backend and AI service), Neon Postgres/pgvector, and a flat-rate Redis with
-  `noeviction` (Aiven Valkey preferred). Render free services cold-start, so
-  do not add keep-alive pings; the AI retry paths tolerate a cold start.
+- Deployment target is 100% free **All-Render + Neon** (`render.yaml`): Render
+  Static Site (frontend with `/api/*` → backend rewrite above `/*` →
+  `/index.html`), Render free Docker Web Services (backend and AI service),
+  Render free Key Value (Valkey, 25 MB, `noeviction`), and Neon Postgres/
+  pgvector. Render free services cold-start, so do not add keep-alive pings;
+  the AI retry paths tolerate a cold start.
 - The AI service binds `${PORT:-8000}` in `Dockerfile.prod`; the backend reads
   `PORT` from `backend/src/config/env.ts`. Render injects the port for both.
 - Use the Neon pooled URL (`-pooler`) for the running backend and AI service,
@@ -123,14 +125,16 @@ paid provider credentials are needed.
   exposed-`4xx` responses in `errorHandler.ts`.
 - BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
   bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
-  7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker
-  reconciles a still-`PENDING`/`PROCESSING` document if the final HTTP attempt
-  is aborted. A Node-owned periodic reconciliation sweep
-  (`startKnowledgeReconciliationSweep`, initial run 30s after boot then every
-  5 minutes with a 15-minute staleness threshold) also conditionally marks
-  stale unfinished documents `FAILED` and records a transactional
-  `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system audit when their BullMQ job
-  was lost or terminated before updating the database.
+  7d / 1000 max). Node owns all `knowledge_documents.status` transitions
+  (`PROCESSING` → `READY`/`FAILED`, guarded on `status IN ('PENDING',
+  'PROCESSING')`); Python writes only `knowledge_chunks` and `embeddings`
+  (strict Gate item 7 / `F-11` compliance). A Node-owned periodic
+  reconciliation sweep (`startKnowledgeReconciliationSweep`, initial run 30s
+  after boot then every 5 minutes with a 15-minute staleness threshold and
+  `excludeIds` paging) conditionally marks stale unfinished documents `FAILED`
+  and records a transactional `KNOWLEDGE_INGESTION_RECONCILED_FAILED` system
+  audit when their BullMQ job was lost or terminated before updating the
+  database.
 - Topic classification uses the BullMQ-safe colon-free job ID
   `classify-<conversationId>` (fixed from `classify:<conversationId>`, which
   BullMQ v6 rejected with `Custom Id cannot contain :`) with the same bounded
@@ -144,10 +148,11 @@ paid provider credentials are needed.
   allowlisted `Origin` header (`403` otherwise). Frontend access tokens live in
   React memory only (zero `localStorage`/`sessionStorage`); page reloads
   rehydrate via single-flight `POST /api/auth/refresh` + `GET /api/users/me`
-  using the `httpOnly` refresh cookie (`sameSite: 'none'; secure: true` in
-  production, `lax` locally), the login form stays disabled until session
-  restore finishes, and `401` responses trigger a single-flight refresh +
-  single retry (signing out cleanly if refresh fails).
+  using the first-party `httpOnly` refresh cookie (`sameSite: 'lax'`,
+  `secure: true` in production via the Render Static Site `/api/*` rewrite),
+  the login form stays disabled until session restore finishes, and `401`
+  responses trigger a single-flight refresh + single retry (signing out cleanly
+  if refresh fails).
 - Registration never accepts a role and creates CUSTOMER accounts.
 - Access-token roles are stateless and can remain stale until expiry.
 - Knowledge document creation persists PENDING before enqueueing ingestion with
@@ -183,8 +188,8 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend unit + coverage: 23 test files / 185 Vitest tests pass (`77.17%`
-  stmts, `66.55%` branch, `67.82%` funcs, `77.61%` lines), TypeScript build,
+- Backend unit + coverage: 23 test files / 188 Vitest tests pass (`78.98%`
+  stmts, `67.92%` branch, `68.31%` funcs, `79.48%` lines), TypeScript build,
   `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on `main`.
 - Backend integration: 2 test files / 29 DB-backed tests pass against isolated
   PostgreSQL (`localhost:5433`) with aligned Prisma `7.10.1`, including
@@ -204,11 +209,11 @@ paid provider credentials are needed.
   migrations applied cleanly to the isolated E2E PostgreSQL database under
   Prisma `7.10.1`.
 - Known Phase 14 Acceptance Gate items remaining:
-  - Item 18 (hosted deploy & hosting plan): Render and Neon are approved in
-    `AGENTS.md`, while Vercel and Aiven Valkey are **not** approved and the
-    hosting plan will be revisited before hosted deployment (also addressing
-    cross-site cookie / Safari ITP topology, `TRUST_PROXY` hop count on Render,
-    Redis `noeviction`, and live TLS handshakes).
+  - Item 18 (hosted deploy): `render.yaml` Blueprint and `docs/deployment.md`
+    are ready for 100% free All-Render + Neon deployment; manual provisioning,
+    production secrets, Render `TRUST_PROXY` hop count verification, live
+    Safari/Chrome cookie verification, and live TLS checks remain to be run
+    against your provider accounts.
 - Remaining future work: hosted deployment secrets & verification, external
   tracing, durable cost aggregation (Phase 15), and distributed Redis-backed
   rate limiting if scaling horizontally across multiple backend replicas.

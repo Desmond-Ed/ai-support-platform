@@ -1,255 +1,104 @@
-# Deployment Guide - Vercel, Render, Neon, and Valkey
+# Deployment Guide — 100% Free All-Render + Neon
 
-This is the free-tier deployment target for the portfolio build. It replaces the
-earlier Railway assumption. Provider details below were checked on **2026-10-28**;
-free-tier limits and model IDs change, so re-check them before a real deployment.
+This guide covers deploying the platform on **$0/month free tiers** using only
+the approved hosting stack in `AGENTS.md` (**Render + Neon**). A ready-to-use
+Blueprint is provided in [`render.yaml`](../render.yaml).
 
 ## Target topology
 
-| Component | Host | Runtime | Notes |
+| Component | Service | Plan | Notes |
 |---|---|---|---|
-| Frontend | Vercel | Static Vite build | Existing Vercel setup is unchanged. |
-| Backend | Render free Web Service | Docker, root `backend/`, `Dockerfile.prod` | Render injects `PORT`. |
-| AI service | Render free Web Service | Docker, root `ai-service/`, `Dockerfile.prod` | Render injects `PORT`; binds `${PORT:-8000}`. |
-| PostgreSQL + pgvector | Neon free | PostgreSQL 16-compatible | Use the pooled URL for apps, direct URL for migrations. |
-| Redis / BullMQ | Aiven Valkey free (preferred) | Flat-rate Redis-compatible | Must use `maxmemory-policy=noeviction`. |
-| Chat LLM | Google Gemini, OpenAI, DeepSeek direct, or NVIDIA Build | Native Gemini or OpenAI-compatible API | `LLM_PROVIDER` selects the provider. |
-| Embeddings | Google Gemini `gemini-embedding-001` (default) or OpenAI | 1536 dimensions | `EMBEDDINGS_PROVIDER` selects the provider; do not mix embedding spaces. |
+| Frontend (React/Vite) | Render Static Site | Free ($0/mo) | Global CDN, never sleeps; `/api/*` rewrite proxies REST to backend for **first-party `SameSite=Lax` cookies** |
+| Backend (Node/Express) | Render Web Service (Docker) | Free ($0/mo) | `backend/Dockerfile.prod`, health check `/api/health`, binds Render's `PORT` |
+| AI service (Python/FastAPI) | Render Web Service (Docker) | Free ($0/mo) | `ai-service/Dockerfile.prod`, health check `/api/health`, readiness `/api/ready`, binds Render's `PORT` |
+| Redis / BullMQ / Socket.IO | Render Key Value (Valkey) | Free ($0/mo) | 25 MB RAM, 50 connections, in-memory only, `maxmemoryPolicy: noeviction` |
+| Database (PostgreSQL 16 + `pgvector`) | Neon Postgres | Free ($0/mo) | 1 GB storage, 100 CU-hours/mo, scales to zero after 5 min idle |
+| Embeddings / LLM | Gemini API free tier + OpenAI-compatible or DeepSeek chat | Free / low-cost | `EMBEDDINGS_PROVIDER=gemini` (`gemini-embedding-001`, 1536d) is default |
 
-Do **not** use Render's free PostgreSQL for this project: Render free databases
-expire after 30 days. Do **not** use a per-command metered Redis (for example
-Upstash) for the BullMQ worker; an idle-polling worker consumes commands while
-doing no useful work.
+### Why Render Static Site `/api/*` Rewrite Matters
+
+Serving the frontend on Render Static Site with a `/api/*` →
+`https://<backend>.onrender.com/api/*` rewrite (placed **above** the `/*` →
+`/index.html` SPA fallback) makes all REST API and refresh-cookie traffic
+**first-party** on the frontend origin. Refresh cookies stay `SameSite=Lax;
+Secure; HttpOnly` and work reliably under Safari ITP and Chrome third-party
+cookie blocking. Socket.IO connects directly to `VITE_SOCKET_URL` using the
+in-memory access JWT (`auth: { token }`), so it does not rely on cookies.
 
 ## Free-tier limits that shape the design
 
-### Render
-
-- 750 instance hours per workspace per month.
-- Free Web Services run at 0.1 CPU and 512 MB RAM.
-- Free Web Services spin down after about 15 minutes without traffic.
-- The next request cold-starts the service; expect roughly a minute, often more
-  under load.
-- Two services kept awake 24/7 for a 31-day month would consume about 1,488
-  instance hours, which exceeds the 750-hour allowance. Let the services sleep;
-  do not add keep-alive pings.
-- The AI chat path can cold-start while a customer is waiting. The backend's
-  existing 15-second AI timeout degrades to the human-handoff path. The ingestion
-  worker has its own retry budget so a cold start is less likely to lose a job.
-
-### Neon
-
-- 1 GB storage per project, 100 CU-hours per month, 5 GB egress, 100 projects.
-- Scales to zero after about 5 minutes of inactivity, so the first database
-  request can be slow.
-- Use the pooled `-pooler` host for the backend and AI service.
-- Use the direct (non-pooled) host for `prisma migrate deploy`.
-- Both URLs should include `sslmode=require`.
-
-### Aiven Valkey (preferred Redis)
-
-- 1 GB RAM, single node, no card, no time limit on the free plan.
-- Aiven may set `maxmemory` to 50% on the free plan; BullMQ data is small, so
-  capacity is not the constraint.
-- BullMQ requires `maxmemory-policy=noeviction`. Set this in the Aiven service
-  configuration and verify it; if the free plan does not expose the setting, use
-  another flat-rate Redis provider.
-- Aiven free endpoints are not VPC/static-IP endpoints. That is acceptable for
-  this project.
-
-### Redis Cloud free fallback
-
-- About 30 MB and 30 connections. Small, but enough for a low-traffic portfolio
-  demo if `noeviction` is available.
-- Confirm the policy in the provider console or with `CONFIG GET
-  maxmemory-policy` before relying on it.
+- **Render Web Services**: 0.1 CPU, 512 MB RAM each; sleep after 15 minutes of
+  inactivity (~50–60s cold start). All free web services share **750 free
+  instance hours/month**. **Do not add keep-alive pings** — two always-awake
+  services would exhaust 750 hours in ~15 days.
+- **Render Key Value (Valkey)**: 25 MB RAM, 50 max connections, in-memory only
+  (wiped on restart), 1 free instance per workspace. Configure
+  `maxmemoryPolicy: noeviction` so BullMQ never silently loses jobs. Both
+  BullMQ queues enforce bounded retention (`removeOnComplete`: 24h / 1000 max;
+  `removeOnFail`: 7d / 1000 max), and Node's stale-ingestion sweep recovers any
+  document whose job was lost on an ephemeral restart.
+- **Neon Postgres**: 1 GB storage, 100 CU-hours/month (~400 active hours at
+  0.25 CU), scales to zero after 5 minutes of idle. Use the pooled URL
+  (`-pooler`) for running services and the direct URL for `prisma migrate deploy`
+  and `npm run db:seed`.
 
 ## 1. Create Neon Postgres
 
-1. Create a Neon project and database.
-2. Copy both connection strings from the Neon dashboard:
-   - pooled connection for `DATABASE_URL`;
-   - direct connection for `DATABASE_URL_UNPOOLED`.
-3. Ensure both include `sslmode=require`.
-4. Run migrations once from the repository, against the direct URL:
+1. Create a Neon project on the Free plan in the same region as your Render
+   services (e.g., `us-east-1` / Oregon).
+2. Enable `pgvector` in the Neon SQL Editor:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS vector;
+   ```
+3. Copy both connection strings:
+   - **Pooled URL** (`-pooler`, `sslmode=require`) → `DATABASE_URL` for backend and AI service.
+   - **Direct (unpooled) URL** (`sslmode=require`) → `DATABASE_URL_UNPOOLED` for local/one-off migrations and seeding.
+
+## 2. Deploy via Render Blueprint (`render.yaml`)
+
+1. In the Render Dashboard, click **New → Blueprint** and connect your GitHub
+   repository (`main` branch). Render reads [`render.yaml`](../render.yaml) and
+   provisions `ai-support-redis`, `ai-support-ai`, `ai-support-backend`, and
+   `ai-support-frontend`.
+2. Fill in the prompted `sync: false` environment variables:
+   - **`ai-support-ai`**:
+     - `DATABASE_URL`: Neon pooled URL
+     - `GEMINI_API_KEY`: Google AI Studio key (for default `gemini-embedding-001`)
+     - `LLM_PROVIDER`: `openai_compatible` (or `deepseek` / `openai`)
+     - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (or `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`)
+     - `CORS_ORIGINS`: `["https://<frontend>.onrender.com"]`
+   - **`ai-support-backend`**:
+     - `DATABASE_URL`: Neon pooled URL
+     - `AI_SERVICE_URL`: `https://<ai-service>.onrender.com`
+     - `CORS_ORIGIN`: `https://<frontend>.onrender.com`
+     - `TRUST_PROXY`: `2` (initial value for Static Site rewrite → Render edge → Express; verify `req.ip` on staging)
+     - (`REDIS_URL` is wired automatically from `ai-support-redis`; `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` are auto-generated.)
+   - **`ai-support-frontend`**:
+     - `VITE_API_URL`: `""` (empty string — routes REST through the `/api/*` rewrite)
+     - `VITE_SOCKET_URL`: `https://<backend>.onrender.com`
+3. After Render assigns the final hostnames, confirm:
+   - `ai-support-frontend` **Redirects/Rewrites** has `/api/*` → `https://<actual-backend-host>.onrender.com/api/*` **above** `/*` → `/index.html`.
+   - `ai-support-backend` `CORS_ORIGIN` and `ai-support-ai` `CORS_ORIGINS` match the actual frontend URL.
+
+## 3. Run Migrations and Seed the Initial Admin
+
+Run from your local machine against Neon's **direct (unpooled)** URL:
 
 ```powershell
 cd backend
-$env:DATABASE_URL_UNPOOLED = "postgresql://USER:PASSWORD@HOST/DB?sslmode=require"
-npx prisma migrate deploy
-```
-
-`backend/prisma.config.ts` prefers `DATABASE_URL_UNPOOLED` and falls back to
-`DATABASE_URL`. The initial migration runs `CREATE EXTENSION IF NOT EXISTS
-"vector"`, so pgvector is enabled by the migration. Do not point
-`prisma migrate deploy` at the pooled URL.
-
-The running backend uses the pooled URL. The AI service also uses the pooled URL
-for its PostgreSQL connections, not the migration client. Neon's pooler supports
-protocol-level prepared statements, which psycopg 3.3 uses; if a driver-specific
-pooling issue appears, switch only the AI service to the direct URL.
-
-## 2. Create Redis / Valkey
-
-1. Create an Aiven Valkey free service (or Redis Cloud free).
-2. Enable TLS if the provider requires it; the URL must start with `rediss://`.
-3. Set the eviction policy to `noeviction`.
-4. Verify the policy:
-
-```bash
-redis-cli -u "$REDIS_URL" CONFIG GET maxmemory-policy
-```
-
-If the provider exposes only a console setting, verify the resulting value in the
-console. BullMQ will lose jobs or block incorrectly under an eviction policy such
-as `allkeys-lru`.
-
-## 3. Deploy the AI service on Render
-
-Create a Render **Web Service** from the repository:
-
-- Runtime: Docker.
-- Root directory: `ai-service`.
-- Dockerfile path: `Dockerfile.prod`.
-- Health check path: `/api/health`.
-- Instance type: free.
-
-Set these environment variables (see the table below):
-
-```text
-ENV=production
-DATABASE_URL=<Neon pooled URL>
-EMBEDDINGS_PROVIDER=gemini
-GEMINI_API_KEY=<Gemini API key>
-LLM_PROVIDER=gemini
-GEMINI_CHAT_MODEL=gemini-3.5-flash-lite
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
-CORS_ORIGINS=["https://<frontend>.vercel.app"]
-BACKEND_URL=https://<backend>.onrender.com
-```
-
-For NVIDIA Build instead:
-
-```text
-LLM_PROVIDER=openai-compatible
-LLM_BASE_URL=https://integrate.api.nvidia.com/v1
-LLM_API_KEY=<NVIDIA Build key>
-LLM_MODEL=deepseek-ai/deepseek-v4.1-flash
-```
-
-For DeepSeek direct instead:
-
-```text
-LLM_PROVIDER=deepseek
-DEEPSEEK_API_KEY=<DeepSeek key>
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-flash
-```
-
-Gemini embeddings use `RETRIEVAL_DOCUMENT` for ingestion and `RETRIEVAL_QUERY`
-for retrieval, request 1536 output dimensions, and L2-normalize the truncated
-vectors before storing/querying. The Gemini free tier is quota-limited and
-Google may use free-tier content to improve its products; do not upload
-sensitive knowledge on the free tier. NVIDIA Build is also rate-limited
-(roughly 40 requests/minute), which is why chat retries 429s with backoff.
-
-To use OpenAI embeddings instead, set `EMBEDDINGS_PROVIDER=openai`,
-`OPENAI_EMBEDDING_MODEL=text-embedding-3-small`, and `OPENAI_API_KEY`. Keep one
-provider/model for the lifetime of the database; changing embedding spaces
-requires re-embedding every chunk.
-
-After the first deploy, verify:
-
-```text
-GET https://<ai-service>.onrender.com/api/health  -> 200
-GET https://<ai-service>.onrender.com/api/ready   -> 200
-```
-
-`/api/ready` checks the database connection, the pgvector extension, and the
-required LLM and embeddings configuration without making provider calls. It
-returns `503` with `{"detail":{"status":"not_ready","checks":...}}` when any check
-fails; the `checks` object identifies the failed dependency without exposing
-secrets. Use `/api/health` for the Render liveness probe so a sleeping database
-does not make the service look dead.
-
-## 4. Deploy the backend on Render
-
-Create a second Render **Web Service**:
-
-- Runtime: Docker.
-- Root directory: `backend`.
-- Dockerfile path: `Dockerfile.prod`.
-- Health check path: `/api/health`.
-- Instance type: free.
-
-The production image runs `node dist/server.js`; `backend/src/config/env.ts`
-reads `PORT` and `backend/src/server.ts` listens on it. Render's injected `PORT`
-therefore controls the bind port. The AI Dockerfile expands `${PORT:-8000}` in
-its shell-form `CMD`; the backend uses the Node app's `PORT` handling.
-
-Set the backend environment:
-
-```text
-NODE_ENV=production
-PORT=<injected by Render>
-TRUST_PROXY=1
-DATABASE_URL=<Neon pooled URL>
-REDIS_URL=rediss://<user>:<password>@<host>:<port>
-AI_SERVICE_URL=https://<ai-service>.onrender.com
-CORS_ORIGIN=https://<frontend>.vercel.app
-JWT_ACCESS_SECRET=<long random secret>
-JWT_REFRESH_SECRET=<different long random secret>
-JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_EXPIRES_IN=7d
-SEED_ADMIN_EMAIL=<initial admin email>
-SEED_ADMIN_PASSWORD=<long random password>
-SEED_ADMIN_NAME=<display name>
-```
-
-Do not put `DATABASE_URL_UNPOOLED` in the running backend unless you are also
-using it for manual migration commands; it is not needed by the server.
-
-Seed the first admin explicitly after migrations:
-
-```powershell
-cd backend
-$env:NODE_ENV = "production"
+$env:DATABASE_URL_UNPOOLED = "<direct Neon URL>"
 $env:DATABASE_URL = "<direct Neon URL>"
+npx prisma migrate deploy
+
+$env:NODE_ENV = "production"
 $env:SEED_ADMIN_EMAIL = "<initial admin email>"
 $env:SEED_ADMIN_PASSWORD = "<long random password>"
-$env:SEED_ADMIN_NAME = "<display name>"
+$env:SEED_ADMIN_NAME = "Admin"
 npm run db:seed
 ```
 
 Production seeding fails if `SEED_ADMIN_EMAIL` or `SEED_ADMIN_PASSWORD` is
-missing and creates only that admin. It never creates the known development
-agent/customer accounts in production. Do not run the seed against a production
-database with placeholder credentials, and do not reuse the development
-password.
-
-CORS needs no code change per deploy. `CORS_ORIGIN` is a comma-separated list;
-the same value is used by Express and Socket.IO. For example:
-
-```text
-CORS_ORIGIN=https://my-app.vercel.app,https://my-app-git-main.vercel.app
-```
-
-After the deploy, verify `GET https://<backend>.onrender.com/api/health`.
-Then confirm that the AI service URL and Redis URL are reachable from the
-backend's logs.
-
-## 5. Deploy the frontend on Vercel
-
-Set the Vercel project environment variables:
-
-```text
-VITE_API_URL=https://<backend>.onrender.com
-VITE_SOCKET_URL=https://<backend>.onrender.com
-```
-
-Redeploy so Vite embeds the values. After the Vercel URL is known, update the
-backend `CORS_ORIGIN` and AI `CORS_ORIGINS` and let Render redeploy those
-services.
+missing and creates only that admin (never the development accounts).
 
 ## Environment variable reference
 
@@ -258,23 +107,23 @@ services.
 | Variable | Required | Notes |
 |---|---|---|
 | `NODE_ENV` | yes | `production` on Render. |
-| `PORT` | injected | Render sets it; the app defaults to 4000 locally. |
+| `PORT` | injected | Render sets it; defaults to `4000` locally. |
+| `TRUST_PROXY` | yes (production) | Required when `NODE_ENV=production` (`0`–`10`, defaults to `0` locally). Startup fails if unset in production. Verify `req.ip` on staging (`2` behind Static Site rewrite, or `1` direct). |
 | `DATABASE_URL` | yes | Neon pooled URL with `sslmode=require`. |
 | `DATABASE_URL_UNPOOLED` | migrations only | Direct Neon URL. Read by `prisma.config.ts`. |
-| `REDIS_URL` | yes | `rediss://` for TLS providers. |
-| `AI_SERVICE_URL` | yes | Public Render URL of the AI service. |
-| `KNOWLEDGE_INGESTION_ATTEMPTS` | no | BullMQ ingestion attempts (`1`–`4`, default `4`). |
-| `RATE_LIMIT_WINDOW_MS` | no | Per-instance rate-limit window in ms (default `60000`). |
-| `RATE_LIMIT_API_MAX` | no | Max requests per IP per window on `/api` excluding `/health` and `/auth/*` (default `300`). |
-| `RATE_LIMIT_AUTH_MAX` | no | Max requests per IP per window on `/api/auth` excluding `/logout` and `/refresh` (default `30`). |
-| `RATE_LIMIT_REFRESH_MAX` | no | Max requests per IP per window on `/api/auth/refresh` (default `120`). |
-| `RATE_LIMIT_CHAT_MAX` | no | Max requests per authenticated user per window on `POST /api/conversations/:id/messages` (default `30`). |
-| `TRUST_PROXY` | yes (production) | Required when `NODE_ENV=production` (`0`–`10`, defaults to `0` locally). Startup fails if unset in production. Set to the verified reverse-proxy hop count on Render staging (e.g., `1`). |
-| `CORS_ORIGIN` | yes | Comma-separated Vercel origins. Used by REST and Socket.IO. |
+| `REDIS_URL` | yes | Wired automatically from Render Key Value (`noeviction`). |
+| `AI_SERVICE_URL` | yes | Render URL of `ai-support-ai`. |
+| `CORS_ORIGIN` | yes | Comma-separated frontend origins (e.g. `https://<frontend>.onrender.com`). |
 | `JWT_ACCESS_SECRET` | yes | Long random value. |
 | `JWT_REFRESH_SECRET` | yes | Different long random value. |
 | `JWT_ACCESS_EXPIRES_IN` | no | Defaults to `15m`. |
 | `JWT_REFRESH_EXPIRES_IN` | no | Defaults to `7d`. |
+| `KNOWLEDGE_INGESTION_ATTEMPTS` | no | BullMQ ingestion attempts (`1`–`4`, default `4`). |
+| `RATE_LIMIT_WINDOW_MS` | no | Per-instance rate-limit window in ms (default `60000`). |
+| `RATE_LIMIT_API_MAX` | no | Max requests/IP/window on `/api` excluding `/health` & `/auth/*` (default `300`). |
+| `RATE_LIMIT_AUTH_MAX` | no | Max requests/IP/window on `/api/auth` excluding `/logout` & `/refresh` (default `30`). |
+| `RATE_LIMIT_REFRESH_MAX` | no | Max requests/IP/window on `/api/auth/refresh` and `/api/auth/logout` (default `120`). |
+| `RATE_LIMIT_CHAT_MAX` | no | Max requests/user/window on `POST /api/conversations/:id/messages` (default `30`). |
 | `SEED_ADMIN_EMAIL` | production seed | Required when seeding with `NODE_ENV=production`. |
 | `SEED_ADMIN_PASSWORD` | production seed | Required when seeding with `NODE_ENV=production`; no default. |
 | `SEED_ADMIN_NAME` | no | Defaults to `Admin`. |
@@ -284,117 +133,27 @@ services.
 | Variable | Required | Notes |
 |---|---|---|
 | `ENV` | yes | `production` on Render. |
-| `PORT` | injected | Render sets it; Docker defaults to 8000. |
+| `PORT` | injected | Render sets it; `Dockerfile.prod` binds `${PORT:-8000}`. |
 | `DATABASE_URL` | yes | Neon pooled URL with `sslmode=require`. |
-| `EMBEDDINGS_PROVIDER` | yes | `gemini` (default) or `openai`. |
-| `GEMINI_API_KEY` | Gemini | Required when `EMBEDDINGS_PROVIDER=gemini`. |
-| `GEMINI_EMBEDDING_MODEL` | no | Defaults to `gemini-embedding-001`. |
-| `OPENAI_EMBEDDING_MODEL` | no | Defaults to `text-embedding-3-small`; used only with OpenAI embeddings. |
-| `OPENAI_API_KEY` | conditional | Required when chat or embeddings use OpenAI. |
-| `LLM_PROVIDER` | yes | `gemini`, `openai`, `deepseek`, or `openai-compatible`. |
-| `GEMINI_CHAT_MODEL` | no | Defaults to `gemini-3.5-flash-lite`; used when `LLM_PROVIDER=gemini`. |
-| `GEMINI_JUDGE_MODEL` | no | Evaluation-only; defaults to `gemini-3.1-flash-lite` and must differ from the answer model. |
-| `GEMINI_API_KEY` | Gemini | Required when Gemini chat or Gemini embeddings are used. |
-| `DEEPSEEK_API_KEY` | DeepSeek | Required when `LLM_PROVIDER=deepseek`. |
-| `DEEPSEEK_BASE_URL` | no | Defaults to `https://api.deepseek.com`. |
-| `DEEPSEEK_MODEL` | no | Defaults to `deepseek-flash`. |
-| `LLM_BASE_URL` | openai-compatible | For NVIDIA: `https://integrate.api.nvidia.com/v1`. |
-| `LLM_API_KEY` | openai-compatible | Provider API key. |
-| `LLM_MODEL` | openai-compatible | For NVIDIA: `deepseek-ai/deepseek-v4.1-flash`. |
-| `BACKEND_URL` | no | Informational today; set to the backend Render URL. |
-| `CORS_ORIGINS` | yes | JSON list containing the Vercel origin. |
-
-`LLM_PROVIDER=openai` uses `OPENAI_API_KEY` and the existing `gpt-4o-mini`
-default. `OPENAI_BASE_URL` remains available for deterministic local fixtures.
+| `EMBEDDINGS_PROVIDER` | no | `gemini` (default, `gemini-embedding-001`) or `openai` (`text-embedding-3-small`). Never mix in one DB. |
+| `GEMINI_API_KEY` | when `EMBEDDINGS_PROVIDER=gemini` | Google AI Studio key. |
+| `LLM_PROVIDER` | no | `openai` (default), `deepseek`, or `openai_compatible`. |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | when `openai_compatible` | Generic OpenAI-compatible chat endpoint. |
+| `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` | per provider | Required only when selected. |
+| `CORS_ORIGINS` | yes | JSON array of allowed origins (e.g. `["https://<frontend>.onrender.com"]`). |
 
 ### Frontend
 
 | Variable | Required | Notes |
 |---|---|---|
-| `VITE_API_URL` | yes | Backend public URL. |
-| `VITE_SOCKET_URL` | yes | Backend public URL; Socket.IO uses the same server. |
+| `VITE_API_URL` | yes | Empty string `""` on Render Static Site so REST uses the `/api/*` rewrite. |
+| `VITE_SOCKET_URL` | yes | `https://<backend>.onrender.com` for Socket.IO. |
 
-## TLS and connection strings
+## Verification checklist (Gate item 18)
 
-- Neon: keep `sslmode=require` in both pooled and direct URLs. Prisma's
-  `@prisma/adapter-pg`/`pg` stack and Python `psycopg` both use the URL as given.
-- Aiven/Redis Cloud: use `rediss://` (not `redis://`) for the TLS endpoint.
-  `ioredis` understands `rediss://` and BullMQ uses the same connection with
-  `maxRetriesPerRequest: null`.
-- Never paste real connection strings or API keys into the repository, issue
-  comments, or audit metadata.
-
-## Ingestion retry and cold starts
-
-Knowledge ingestion is asynchronous and is allowed to survive a cold start:
-
-- BullMQ uses 4 attempts with exponential backoff starting at 30 seconds
-  (30s, 60s, 120s between attempts).
-- Each HTTP attempt to the AI service has a 30-second timeout.
-- The backend sends the current attempt and maximum attempts to the AI service.
-- The AI service only writes `FAILED` on the final attempt; earlier failures
-  leave the document available for the next attempt.
-- If the final HTTP attempt is aborted before the AI service can update the row,
-  the worker reconciles a still-`PENDING`/`PROCESSING` document to `FAILED`.
-- A failed ingestion can still be retried manually from the moderation UI using
-  the existing Node-owned retry flow.
-
-This is deliberately tolerant of Render's cold start. Because every attempt is
-still bounded, a permanently broken queue or database ends in `FAILED` instead
-of leaving the document stuck forever.
-
-## Verification checklist
-
-1. `GET /api/health` on both Render services returns 200.
-2. `GET /api/ready` on the AI service returns 200 after Neon is awake.
-3. Register a customer, log in, and load the dashboard through Vercel.
-4. Send a chat message and confirm a grounded or escalated response.
-5. Upload a knowledge document, wait for `READY`, approve it, and confirm it is
-   retrieved.
-6. Stop the AI service or force an ingestion failure and confirm the document
-   ends in `FAILED` rather than staying `PENDING`.
-7. Confirm browser console has no CORS errors and Socket.IO connects.
-8. Check the Redis policy is `noeviction` and the queue is not growing without
-   bound.
-
-## Troubleshooting
-
-| Symptom | Likely cause | Check |
-|---|---|---|
-| Browser CORS error | Vercel origin missing from backend `CORS_ORIGIN` or AI `CORS_ORIGINS`. | Update env, redeploy; remember both lists. |
-| Socket.IO cannot connect | `VITE_SOCKET_URL` wrong, or origin missing from `CORS_ORIGIN`. | Verify backend URL and same-origin CORS list. |
-| Backend `P1001` / connection timeout | Wrong Neon host, direct URL used at runtime, or Neon asleep. | Use pooled URL for apps; wake Neon and retry. |
-| Migration fails | Pooled URL used for `prisma migrate deploy`, or `DATABASE_URL_UNPOOLED` missing. | Use direct URL with `sslmode=require`. |
-| AI `/api/ready` is 503 | Database unreachable, pgvector missing, or LLM/embeddings config incomplete. | Read `checks` in the response; it names the failed dependency without exposing secrets. |
-| First request takes about a minute | Render free service was asleep. | Expected; let cold start finish. Do not add keep-alive pings. |
-| BullMQ job disappears or blocks | Redis eviction policy is not `noeviction`. | `CONFIG GET maxmemory-policy`; use a flat-rate Redis with `noeviction`. |
-| Chat provider 429s/5xx | Rate limit or transient provider outage. | The AI service retries with backoff, then returns `503` with a retry message. |
-| Documents stuck `PENDING` | Worker is down, or the final failure handler could not reach the database. | Check backend logs, Redis/queue state, and AI `/api/ready`; once the row is reconciled to `FAILED`, use the moderation retry action. |
-| Render free quota exhausted | Two services kept awake. | Let them sleep; 750 hours cannot cover two always-on services. |
-
-## Verification status
-
-Checked against provider documentation on 2026-10-28:
-
-- DeepSeek base URL `https://api.deepseek.com` and model `deepseek-flash`.
-- NVIDIA Build base URL `https://integrate.api.nvidia.com/v1` and model
-  `deepseek-ai/deepseek-v4.1-flash`.
-- Gemini embeddings `gemini-embedding-001` support `RETRIEVAL_DOCUMENT`,
-  `RETRIEVAL_QUERY`, and `output_dimensionality=1536`; truncated Matryoshka
-  vectors are L2-normalized.
-- Render free Web Service hours, memory/CPU, and spin-down behavior.
-- Neon free storage/CU-hours, scale-to-zero, and pooled/direct URLs.
-- Aiven Valkey free capacity and the BullMQ `noeviction` requirement.
-
-Not independently verified in this repository:
-
-- That the Aiven Valkey free plan exposes `maxmemory-policy=noeviction` in its
-  console/configuration for this account.
-- That Redis Cloud free exposes the required policy.
-- TLS handshakes from `psycopg`/`ioredis` against the live Neon/Aiven endpoints
-  (the connection-string formats are documented, but no hosted deploy was run).
-- Exact Render cold-start time under this workload; the roughly one-minute
-  figure is the documented planning assumption, not a measured result.
-- Any current availability change in the third-party model catalog.
-- Both production Dockerfiles were built locally on 2026-10-28; no hosted
-  deployment or live provider call was made.
+1. `GET https://<backend>.onrender.com/api/health` → `200`.
+2. `GET https://<ai-service>.onrender.com/api/ready` → `200` (database, `pgvector`, LLM & embeddings config ready).
+3. Verify `TRUST_PROXY` hop count in backend request logs (`req.ip` reflects your client IP, not Render's internal proxy).
+4. In **Safari and Chrome**, sign in on `https://<frontend>.onrender.com`, reload the page (verifies first-party `SameSite=Lax` refresh cookie hydration with zero `localStorage`/`sessionStorage` entries), and sign out.
+5. Upload a KB document, confirm ingestion reaches `READY`, approve it, and test both a grounded question and an out-of-scope escalation.
+6. Confirm Socket.IO real-time updates (notifications and agent replies) arrive without reload.

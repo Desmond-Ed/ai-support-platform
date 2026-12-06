@@ -146,9 +146,10 @@
 
 ### Deployment hardening
 
-- Free-tier target documented in `docs/deployment.md`: Vercel frontend, Render
-  free Docker services for backend/AI, Neon Postgres/pgvector, and flat-rate
-  Redis with `noeviction`.
+- Free-tier target documented in `docs/deployment.md` and `render.yaml`:
+  100% free All-Render + Neon (Render Static Site with `/api/*` rewrite for
+  first-party `SameSite=Lax` cookies, Render free Docker services for backend
+  and AI, Render free Key Value with `noeviction`, and Neon Postgres/pgvector).
 - AI chat provider is configurable for OpenAI, DeepSeek direct
   (`deepseek-flash`), or an OpenAI-compatible endpoint such as NVIDIA Build.
   Embeddings default to Gemini `gemini-embedding-001`; OpenAI
@@ -186,10 +187,10 @@
 
 ## Remaining next
 
-1. Revisit the hosting plan (Render and Neon are approved; Vercel and Aiven
-   Valkey are not approved), choose a same-site topology if possible so refresh
-   cookies can remain `SameSite=Lax`, and execute hosted deployment with
-   verified `TRUST_PROXY` hop count, live TLS handshakes, and Redis `noeviction`.
+1. Deploy via `render.yaml` on Render + Neon (100% free tier), configure
+   production secrets, run `prisma migrate deploy` + `npm run db:seed`, and
+   verify `TRUST_PROXY` hop count, Safari/Chrome first-party cookies, and
+   live TLS handshakes (Gate item 18).
 2. Add external tracing and durable cost aggregation (Phase 15).
 3. Extend CI beyond Chromium to cross-browser runs if the product requires it.
 

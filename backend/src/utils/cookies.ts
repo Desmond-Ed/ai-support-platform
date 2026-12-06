@@ -9,8 +9,9 @@ function cookieOptions(): CookieOptions {
   return {
     httpOnly: true,
     secure: isProduction,
-    // Vercel frontend + Render backend are cross-site HTTPS origins in production.
-    sameSite: isProduction ? 'none' : 'lax',
+    // First-party cookie: Render Static Site rewrites /api/* to the Render backend,
+    // so SameSite=Lax works under Safari ITP and third-party cookie restrictions (F-04).
+    sameSite: 'lax',
     path: '/api/auth',
   };
 }

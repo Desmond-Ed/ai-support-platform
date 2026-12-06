@@ -186,57 +186,61 @@ export function startKnowledgeReconciliationSweep(options?: {
   };
 }
 
-export function startKnowledgeIngestionWorker(): void {
-  new Worker(
-    'knowledge-ingestion',
-    async (job) => {
-      const documentId = String(job.data?.documentId ?? '');
-      if (!documentId) {
-        throw new Error('Missing documentId for knowledge ingestion');
-      }
+export async function processKnowledgeIngestionJob(job: {
+  data?: { documentId?: unknown };
+  attemptsMade: number;
+  opts: { attempts?: number };
+}): Promise<unknown> {
+  const documentId = String(job.data?.documentId ?? '');
+  if (!documentId) {
+    throw new Error('Missing documentId for knowledge ingestion');
+  }
 
-      const attempt = job.attemptsMade + 1;
-      const maxAttempts = job.opts.attempts ?? 1;
+  const attempt = job.attemptsMade + 1;
+  const maxAttempts = job.opts.attempts ?? 1;
 
+  try {
+    await KnowledgeDocumentRepository.markIngestionProcessingIfUnfinished(documentId);
+
+    const response = await fetch(`${env.AI_SERVICE_URL}/api/knowledge/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ documentId, attempt, maxAttempts }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`AI ingestion failed (${response.status}): ${text}`);
+    }
+
+    const result = await response.json();
+    await KnowledgeDocumentRepository.markIngestionReadyIfUnfinished(documentId);
+    return result;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    if (attempt >= maxAttempts) {
       try {
-        const response = await fetch(`${env.AI_SERVICE_URL}/api/knowledge/ingest`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ documentId, attempt, maxAttempts }),
-          signal: AbortSignal.timeout(30_000),
+        await KnowledgeDocumentRepository.markIngestionFailedIfUnfinished(documentId, errorMessage);
+      } catch (updateError) {
+        logger.error('Failed to reconcile knowledge ingestion status', {
+          documentId,
+          error: updateError instanceof Error ? updateError.message : String(updateError),
         });
-
-        if (!response.ok) {
-          const text = await response.text();
-          throw new Error(`AI ingestion failed (${response.status}): ${text}`);
-        }
-
-        return response.json();
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        if (attempt >= maxAttempts) {
-          try {
-            await KnowledgeDocumentRepository.markIngestionFailedIfUnfinished(
-              documentId,
-              errorMessage,
-            );
-          } catch (updateError) {
-            logger.error('Failed to reconcile knowledge ingestion status', {
-              documentId,
-              error:
-                updateError instanceof Error ? updateError.message : String(updateError),
-            });
-          }
-          logger.error('Knowledge ingestion exhausted retries', {
-            documentId,
-            attempt,
-            maxAttempts,
-            error: errorMessage,
-          });
-        }
-        throw error;
       }
-    },
-    { connection: redisConnection },
-  );
+      logger.error('Knowledge ingestion exhausted retries', {
+        documentId,
+        attempt,
+        maxAttempts,
+        error: errorMessage,
+      });
+    }
+    throw error;
+  }
+}
+
+export function startKnowledgeIngestionWorker(): void {
+  new Worker('knowledge-ingestion', processKnowledgeIngestionJob, {
+    connection: redisConnection,
+  });
 }

@@ -130,6 +130,16 @@ restored when the socket/Redis connection recovers.
 - **Scaling**: unaffected by this decision — Python's direct Postgres
   connection is a separate concern from the Node↔Python HTTP boundary,
   and doesn't change either service's independent scaling story.
+- **Phase 14 strict boundary update (Option A, Gate item 7 / `F-11`)**:
+  `knowledge_documents.status` writes were moved completely into the Node
+  BullMQ worker (`processKnowledgeIngestionJob` in
+  `backend/src/queues/knowledgeQueue.ts`). Python (`POST /api/knowledge/ingest`)
+  now reads `knowledge_documents.content` read-only, writes only AI-owned
+  `knowledge_chunks` and `embeddings`, and returns `{ status: "READY",
+  documentId, chunkCount }` (or HTTP 5xx on failure). Node conditionally
+  transitions `knowledge_documents.status` (`PROCESSING` → `READY` / `FAILED`)
+  guarded on `status IN ('PENDING', 'PROCESSING')`, eliminating the `F-11`
+  late-write race and bringing Python into strict Gate item 7 compliance.
 
 ## Phase 2 — pgvector storage (established, not yet exercised)
 

@@ -66,13 +66,13 @@
 
 | Check | Command | Observed Result |
 |---|---|---|
-| Backend unit + coverage | `cd backend; npm run test:coverage` | **PASS** — `Test Files 23 passed (23)`, `Tests 185 passed (185)`; `77.17%` stmts, `66.55%` branch, `67.82%` funcs, `77.61%` lines (above thresholds `67/55/61/67`). |
+| Backend unit + coverage | `cd backend; npm run test:coverage` | **PASS** — `Test Files 23 passed (23)`, `Tests 188 passed (188)`; `78.98%` stmts, `67.92%` branch, `68.31%` funcs, `79.48%` lines (above thresholds `67/55/61/67`). |
 | Backend build | `cd backend; npm run build` | **PASS** — Prisma Client `v7.10.1` generated (with `effect@^3.22.6` override), `tsc -p tsconfig.json` + `postbuild` exited `0`. |
 | Backend lint & seed typecheck | `cd backend; npm run lint; npm run typecheck:seed` | **PASS** — 0 ESLint errors/warnings, seed typecheck exited `0`. |
 | Backend PostgreSQL integration | `cd backend; npm run test:integration` (against isolated E2E Postgres `:5433`) | **PASS** — `Test Files 2 passed (2)`, `Tests 29 passed (29)` (`authorization.integration.ts` 17 + `operations.integration.ts` 12, including stale reconciliation persistence). |
 | E2E migrations & seed | `docker compose -f docker-compose.e2e.yml exec -T backend npx prisma migrate status` + `npm run db:seed:e2e` | **PASS** — `4 migrations found in prisma/migrations`, `Database schema is up to date!`; `Seeded 3 isolated E2E identities.` |
 | Playwright E2E suite | `cd e2e; $env:E2E_WORKERS='2'; npm test` | **PASS** — `41 passed (2.9m)` across auth (including F-05 401 refresh/retry + sign-out and F-13 login gate), chat, agent-reply, conversations, notifications, tickets, operations, smoke. |
-| AI service unit + coverage + ruff | `cd ai-service; ..\.venv\Scripts\python.exe -m pytest -q; ..\.venv\Scripts\python.exe -m ruff check .` | **PASS** — `96 passed, 1 skipped`, `Total coverage: 90.26%` (threshold `88%`); `All checks passed!`. |
+| AI service unit + coverage + ruff | `cd ai-service; ..\.venv\Scripts\python.exe -m pytest -q; ..\.venv\Scripts\python.exe -m ruff check .` | **PASS** — `95 passed, 1 skipped`, `Total coverage: 90.84%` (threshold `88%`); `All checks passed!`. |
 | AI service pgvector DB retrieval | `cd ai-service; $env:RUN_DB_INTEGRATION='1'; $env:DATABASE_URL='postgresql://postgres:postgres@localhost:5433/ai_support_platform_e2e'; $env:EMBEDDINGS_PROVIDER='openai'; ..\.venv\Scripts\python.exe -m pytest -q tests/test_retrieval_integration.py --no-cov` | **PASS** — `1 passed` (note: fixture inserts `model = 'text-embedding-3-small'`, so requires `EMBEDDINGS_PROVIDER=openai`). |
 | Frontend lint & build | `cd frontend; npm run lint; npm run build` | **PASS** — `eslint .` and `tsc -b && vite build` exited `0`. |
 | Dependency audits | `cd backend; npm audit` & `cd frontend; npm audit` | **PASS** — `backend`: `found 0 vulnerabilities` (529 packages, `effect@^3.22.6` override); `frontend`: `found 0 vulnerabilities` (244 packages, `ws@^8.23.1` override). |
@@ -108,13 +108,12 @@
   - **F-08 (`low`)**: Mounted a dedicated `auth-logout` rate limiter (`RATE_LIMIT_REFRESH_MAX`, default `120`/min per IP) on `/api/auth/logout` in `backend/src/app.ts`; covered in `backend/tests/rateLimit.middleware.test.ts`.
   - **F-09 (`low`)**: Mapped exposed `4xx` body-parser/client errors (`expose === true` with `400..499` status, e.g. `415 encoding.unsupported`) in `backend/src/middleware/errorHandler.ts` without falling through to `500`; covered in `backend/tests/error-handler.test.ts`.
   - **F-10 (`low`)**: Added `excludeIds` paging (up to 10 pages per sweep) in `KnowledgeDocumentRepository.findStaleUnfinished` and `reconcileStuckKnowledgeDocuments` so active jobs never starve newer stuck rows; covered in `backend/tests/knowledgeReconciliation.test.ts`.
+  - **F-04 & F-14 (`medium` / `low` — resolved)**: Adopted 100% free All-Render + Neon (`render.yaml` Blueprint + updated `docs/deployment.md`), using Render Static Site's `/api/*` rewrite so refresh cookies stay first-party `SameSite=Lax` (`backend/src/utils/cookies.ts`, `frontend/src/services/api.ts`).
+  - **F-11 & CR-12 (`low` / Gate item 7 — resolved)**: Moved all `knowledge_documents.status` transitions (`PROCESSING` → `READY`/`FAILED`, guarded on `status IN ('PENDING', 'PROCESSING')`) to Node (`backend/src/queues/knowledgeQueue.ts`, `backend/src/repositories/KnowledgeDocumentRepository.ts`); Python (`ai-service/app/api/knowledge.py`) now writes only `knowledge_chunks` and `embeddings`.
   - **F-13 (`low`)**: Disabled login inputs and submit button while `isRestoringSession` is true (`frontend/src/App.tsx`), verified by Playwright E2E (`e2e/auth.spec.ts`).
-- **Open (medium/low, tracked instead of silently ignored)**:
-  - **F-04 (`medium`, UNVERIFIED on hosted)**: Cross-site `SameSite=None` refresh cookies can be blocked by Safari ITP / third-party cookie restrictions if frontend and backend sit on separate public-suffix domains; address as part of the hosting-plan revisit (`F-14`) by serving frontend and API on a same-site domain or proxy so cookies can stay `SameSite=Lax`.
+- **Open (low, tracked instead of silently ignored)**:
   - **F-07 (`low`)**: Fail-closed rate-limit table (`DEFAULT_MAX_ENTRIES = 10_000`) could be exhausted by a `/48` IPv6 flood; consider secondary `/48` bucketing or evicting under-limit entries if needed.
-  - **F-11 (`low`, pre-existing)**: Python `knowledge.py` writes `knowledge_documents.status` unconditionally without checking `status IN ('PENDING','PROCESSING')` / `ingestionAttempt`; aligns with `CR-12` (requires owner AI-boundary decision).
   - **F-12 (`low`)**: The `2.5mb` JSON parser for `POST /api/knowledge` runs before `authenticate` / `requireRole`.
-  - **F-14 (`low`, owner decision recorded)**: Owner confirmed Vercel and Aiven Valkey are **not** approved (`AGENTS.md` approves Render and Neon only); hosting plan will be revisited before hosted deployment.
 
 ### Follow-up Cross-Review (`XR-01`–`XR-05`, verdict: `APPROVED WITH CONDITIONS`, score `4/5`)
 - **Resolved**:

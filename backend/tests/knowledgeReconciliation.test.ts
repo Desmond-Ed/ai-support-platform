@@ -194,4 +194,33 @@ describe('reconcileStuckKnowledgeDocuments', () => {
       vi.useRealTimers();
     }
   });
+
+  it('pages past active rows so newer stuck documents are reconciled in the same sweep (F-10)', async () => {
+    const now = new Date('2026-12-04T12:00:00.000Z');
+    knowledgeRepository.findStaleUnfinished
+      .mockResolvedValueOnce([
+        { id: 'doc-active-1', status: 'PROCESSING', ingestionAttempt: 0, updatedAt: new Date('2026-12-04T11:20:00.000Z') },
+        { id: 'doc-active-2', status: 'PROCESSING', ingestionAttempt: 0, updatedAt: new Date('2026-12-04T11:21:00.000Z') },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'doc-stuck-3', status: 'PENDING', ingestionAttempt: 0, updatedAt: new Date('2026-12-04T11:25:00.000Z') },
+      ]);
+    getJob
+      .mockResolvedValueOnce({ getState: vi.fn().mockResolvedValue('active') })
+      .mockResolvedValueOnce({ getState: vi.fn().mockResolvedValue('waiting') })
+      .mockResolvedValueOnce(null);
+    knowledgeRepository.markStaleIngestionFailed.mockResolvedValueOnce({ count: 1 });
+
+    const summary = await reconcileStuckKnowledgeDocuments({ now, limit: 2 });
+
+    expect(summary).toEqual({ checked: 3, reconciled: 1, skippedActive: 2, errors: 0 });
+    expect(knowledgeRepository.findStaleUnfinished).toHaveBeenNthCalledWith(
+      2,
+      new Date('2026-12-04T11:45:00.000Z'),
+      2,
+      expect.anything(),
+      ['doc-active-1', 'doc-active-2'],
+    );
+    expect(auditRecord).toHaveBeenCalledTimes(1);
+  });
 });

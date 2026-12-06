@@ -260,4 +260,23 @@ describe('rateLimit middleware', () => {
       (await request(app).get('/api/ping').set('X-Forwarded-For', '198.51.100.11')).status,
     ).toBe(429);
   });
+
+  it('rate-limits POST /api/auth/logout under its own dedicated bucket (F-08)', async () => {
+    const app = createApp({
+      enableRateLimit: true,
+      trustProxy: 1,
+      rateLimitWindowMs: 60_000,
+      rateLimitRefreshMax: 2,
+    });
+
+    expect(
+      (await request(app).post('/api/auth/logout').set('X-Forwarded-For', '198.51.100.50')).status,
+    ).toBe(204);
+    expect(
+      (await request(app).post('/api/auth/logout').set('X-Forwarded-For', '198.51.100.50')).status,
+    ).toBe(204);
+    expect(
+      (await request(app).post('/api/auth/logout').set('X-Forwarded-For', '198.51.100.50')).status,
+    ).toBe(429);
+  });
 });

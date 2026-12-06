@@ -59,76 +59,90 @@ export async function reconcileStuckKnowledgeDocuments(options?: {
   const limit = options?.limit ?? DEFAULT_RECONCILE_LIMIT;
   const cutoff = new Date(now.getTime() - maxAgeMs);
 
-  const candidates = await KnowledgeDocumentRepository.findStaleUnfinished(cutoff, limit);
   const summary: KnowledgeReconciliationSummary = {
-    checked: candidates.length,
+    checked: 0,
     reconciled: 0,
     skippedActive: 0,
     errors: 0,
   };
+  const seenIds: string[] = [];
+  const maxPages = 10;
 
-  for (const doc of candidates) {
-    try {
-      const jobId = knowledgeIngestionJobId(doc.id, doc.ingestionAttempt);
-      const jobState = await getKnowledgeIngestionJobState(jobId);
+  for (let page = 0; page < maxPages; page += 1) {
+    const candidates =
+      seenIds.length > 0
+        ? await KnowledgeDocumentRepository.findStaleUnfinished(cutoff, limit, prisma, [...seenIds])
+        : await KnowledgeDocumentRepository.findStaleUnfinished(cutoff, limit);
 
-      if (jobState && ACTIVE_JOB_STATES.has(jobState)) {
-        summary.skippedActive += 1;
-        continue;
-      }
+    if (candidates.length === 0) break;
+    summary.checked += candidates.length;
 
-      const reason =
-        jobState === null
-          ? 'Ingestion job was lost before completion; marked failed by reconciliation sweep'
-          : `Ingestion job ended in state "${jobState}" while document remained ${doc.status}; marked failed by reconciliation sweep`;
+    for (const doc of candidates) {
+      seenIds.push(doc.id);
+      try {
+        const jobId = knowledgeIngestionJobId(doc.id, doc.ingestionAttempt);
+        const jobState = await getKnowledgeIngestionJobState(jobId);
 
-      const updated = await prisma.$transaction(async (tx) => {
-        const result = await KnowledgeDocumentRepository.markStaleIngestionFailed(
-          doc.id,
-          doc.ingestionAttempt,
-          cutoff,
-          reason,
-          tx,
-        );
-        if (result.count > 0) {
-          await AuditService.record(
-            {
-              actorId: null,
-              system: true,
-              action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED',
-              entityType: 'KnowledgeDocument',
-              entityId: doc.id,
-              metadata: {
-                documentId: doc.id,
-                previousStatus: doc.status,
-                ingestionStatus: 'FAILED',
-                ingestionAttempt: doc.ingestionAttempt,
-                jobId,
-                reason,
-              },
-            },
+        if (jobState && ACTIVE_JOB_STATES.has(jobState)) {
+          summary.skippedActive += 1;
+          continue;
+        }
+
+        const reason =
+          jobState === null
+            ? 'Ingestion job was lost before completion; marked failed by reconciliation sweep'
+            : `Ingestion job ended in state "${jobState}" while document remained ${doc.status}; marked failed by reconciliation sweep`;
+
+        const updated = await prisma.$transaction(async (tx) => {
+          const result = await KnowledgeDocumentRepository.markStaleIngestionFailed(
+            doc.id,
+            doc.ingestionAttempt,
+            cutoff,
+            reason,
             tx,
           );
-        }
-        return result;
-      });
+          if (result.count > 0) {
+            await AuditService.record(
+              {
+                actorId: null,
+                system: true,
+                action: 'KNOWLEDGE_INGESTION_RECONCILED_FAILED',
+                entityType: 'KnowledgeDocument',
+                entityId: doc.id,
+                metadata: {
+                  documentId: doc.id,
+                  previousStatus: doc.status,
+                  ingestionStatus: 'FAILED',
+                  ingestionAttempt: doc.ingestionAttempt,
+                  jobId,
+                  reason,
+                },
+              },
+              tx,
+            );
+          }
+          return result;
+        });
 
-      if (updated.count > 0) {
-        summary.reconciled += 1;
-        logger.warn('Reconciled stuck knowledge ingestion document to FAILED', {
+        if (updated.count > 0) {
+          summary.reconciled += 1;
+          logger.warn('Reconciled stuck knowledge ingestion document to FAILED', {
+            documentId: doc.id,
+            ingestionAttempt: doc.ingestionAttempt,
+            previousStatus: doc.status,
+            jobState,
+          });
+        }
+      } catch (error) {
+        summary.errors += 1;
+        logger.error('Failed to reconcile stale knowledge document', {
           documentId: doc.id,
-          ingestionAttempt: doc.ingestionAttempt,
-          previousStatus: doc.status,
-          jobState,
+          error: error instanceof Error ? error.message : String(error),
         });
       }
-    } catch (error) {
-      summary.errors += 1;
-      logger.error('Failed to reconcile stale knowledge document', {
-        documentId: doc.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
     }
+
+    if (candidates.length < limit) break;
   }
 
   return summary;

@@ -2,13 +2,13 @@
 
 ## Current state
 
-The active implementation branch is `phase14-hardening` (branched from
-`audit/baseline` on top of `main` after Phases 10–12d and PR #15's Phase 14
-Final Acceptance Gate). The repository (customer-to-agent workflow, operational
-analytics, realtime notifications, route role matrix, groundedness evaluation,
-prompt-injection quarantine, audit visibility, and knowledge moderation) is
-implemented and verified locally and in hosted CI. Deployment preparation
-targets Vercel + Render + Neon + Aiven Valkey; see `docs/deployment.md`.
+The active branch is `main` (PR #16 merged `phase14-hardening` into `main`
+with all 5 GitHub Actions CI jobs passing). The repository (customer-to-agent
+workflow, operational analytics, realtime notifications, route role matrix,
+groundedness evaluation, prompt-injection quarantine, audit visibility, and
+knowledge moderation) is implemented and verified locally and in hosted CI.
+Hosting plan revisit (Phase 14 Gate items 1 & 18) is pending owner decision;
+see `docs/deployment.md`.
 
 - Backend: Node.js/Express/TypeScript under `backend/`, API prefix `/api`.
 - Frontend: React/Vite under `frontend/`.
@@ -110,7 +110,8 @@ paid provider credentials are needed.
 - Per-instance HTTP rate limiting (`backend/src/middleware/rateLimit.ts`) is
   enabled on `/api` (`RATE_LIMIT_API_MAX`, default 300/min, skipping `/health`
   and `/auth/*`), `/api/auth` (`RATE_LIMIT_AUTH_MAX`, default 30/min, skipping
-  `/logout` and `/refresh`), `/api/auth/refresh` (`RATE_LIMIT_REFRESH_MAX`,
+  `/logout` and `/refresh`), `/api/auth/refresh` and `/api/auth/logout`
+  (separate `auth-refresh` and `auth-logout` buckets, `RATE_LIMIT_REFRESH_MAX`,
   default 120/min), and per-user on `POST /api/conversations/:id/messages`
   (`RATE_LIMIT_CHAT_MAX`, default 30/min), with IPv6 `/64` prefix normalization,
   fail-closed behavior when the bucket table is full, `morgan` + warning logs
@@ -118,8 +119,8 @@ paid provider credentials are needed.
   `NODE_ENV=production` so startup fails fast if unset behind a reverse proxy).
   Disabled by default only when `NODE_ENV=test`. Global JSON payloads remain
   capped at `100kb`, with a `2.5mb` parser scoped exclusively to
-  `POST /api/knowledge` (including trailing slash), and explicit `413`/`400`
-  responses in `errorHandler.ts`.
+  `POST /api/knowledge` (including trailing slash), and explicit `413`/`400`/
+  exposed-`4xx` responses in `errorHandler.ts`.
 - BullMQ ingestion uses 4 attempts with exponential backoff starting at 30s and
   bounded Redis retention (`removeOnComplete`: 24h / 1000 max; `removeOnFail`:
   7d / 1000 max). Python only marks `FAILED` on the final attempt; the worker
@@ -182,10 +183,9 @@ paid provider credentials are needed.
 
 ## Validation status
 
-- Backend unit + coverage: 23 test files / 182 Vitest tests pass (`76.65%`
-  stmts, `65.23%` branch, `67.48%` funcs, `77.16%` lines), TypeScript build,
-  `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on
-  `phase14-hardening`.
+- Backend unit + coverage: 23 test files / 185 Vitest tests pass (`77.17%`
+  stmts, `66.55%` branch, `67.82%` funcs, `77.61%` lines), TypeScript build,
+  `typecheck:seed`, and ESLint (0 errors, 0 warnings) pass on `main`.
 - Backend integration: 2 test files / 29 DB-backed tests pass against isolated
   PostgreSQL (`localhost:5433`) with aligned Prisma `7.10.1`, including
   `knowledge ingestion stale reconciliation persistence`.

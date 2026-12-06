@@ -136,11 +136,12 @@ export const KnowledgeDocumentRepository = {
     });
   },
 
-  async findStaleUnfinished(cutoff: Date, limit = 50, db: Db = prisma) {
+  async findStaleUnfinished(cutoff: Date, limit = 50, db: Db = prisma, excludeIds?: string[]) {
     return db.knowledgeDocument.findMany({
       where: {
         status: { in: ['PENDING', 'PROCESSING'] },
         updatedAt: { lte: cutoff },
+        ...(excludeIds && excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
       },
       select: {
         id: true,

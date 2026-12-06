@@ -31,6 +31,29 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     }
   }
 
+  // Map other exposed 4xx parser/client errors (e.g. 415 encoding.unsupported,
+  // 415 charset.unsupported, 400 request.aborted) without falling through to 500 (F-09).
+  if (typeof err === 'object' && err !== null && 'expose' in err) {
+    const clientError = err as {
+      expose?: boolean;
+      status?: number;
+      statusCode?: number;
+      message?: string;
+    };
+    const status =
+      typeof clientError.status === 'number'
+        ? clientError.status
+        : typeof clientError.statusCode === 'number'
+          ? clientError.statusCode
+          : undefined;
+    if (clientError.expose === true && status !== undefined && status >= 400 && status < 500) {
+      res.status(status).json({
+        error: { message: clientError.message || 'Bad request' },
+      });
+      return;
+    }
+  }
+
   const message = err instanceof Error ? err.message : 'Unknown error';
   const stack = err instanceof Error ? err.stack : undefined;
   logger.error('Unhandled error', { message, stack, path: req.path });

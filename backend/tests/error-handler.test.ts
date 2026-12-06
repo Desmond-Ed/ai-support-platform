@@ -67,4 +67,20 @@ describe('errorHandler', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({ error: { message: 'Unknown error' } });
   });
+
+  it('maps exposed 4xx body-parser errors (e.g. 415 unsupported encoding) without logging 500 (F-09)', () => {
+    const res = response();
+    const parserErr = Object.assign(new Error('unsupported content encoding "br"'), {
+      status: 415,
+      statusCode: 415,
+      type: 'encoding.unsupported',
+      expose: true,
+    });
+    errorHandler(parserErr, request('/api/test'), res, vi.fn() as NextFunction);
+    expect(res.status).toHaveBeenCalledWith(415);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { message: 'unsupported content encoding "br"' },
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+  });
 });

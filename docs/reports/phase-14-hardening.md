@@ -66,7 +66,7 @@
 
 | Check | Command | Observed Result |
 |---|---|---|
-| Backend unit + coverage | `cd backend; npm run test:coverage` | **PASS** — `Test Files 23 passed (23)`, `Tests 182 passed (182)`; `76.65%` stmts, `65.23%` branch, `67.48%` funcs, `77.16%` lines (above thresholds `67/55/61/67`). |
+| Backend unit + coverage | `cd backend; npm run test:coverage` | **PASS** — `Test Files 23 passed (23)`, `Tests 185 passed (185)`; `77.17%` stmts, `66.55%` branch, `67.82%` funcs, `77.61%` lines (above thresholds `67/55/61/67`). |
 | Backend build | `cd backend; npm run build` | **PASS** — Prisma Client `v7.10.1` generated (with `effect@^3.22.6` override), `tsc -p tsconfig.json` + `postbuild` exited `0`. |
 | Backend lint & seed typecheck | `cd backend; npm run lint; npm run typecheck:seed` | **PASS** — 0 ESLint errors/warnings, seed typecheck exited `0`. |
 | Backend PostgreSQL integration | `cd backend; npm run test:integration` (against isolated E2E Postgres `:5433`) | **PASS** — `Test Files 2 passed (2)`, `Tests 29 passed (29)` (`authorization.integration.ts` 17 + `operations.integration.ts` 12, including stale reconciliation persistence). |
@@ -105,14 +105,14 @@
   - **F-03 (`medium`)**: Added `requireAllowedOrigin` on `POST /api/auth/refresh` and `POST /api/auth/logout` (`backend/src/middleware/origin.middleware.ts`, `backend/src/config/cors.ts`, `backend/tests/origin.middleware.test.ts`).
   - **F-05 (`medium`)**: Added single-flight refresh-on-401 + single retry (or sign-out) in `frontend/src/services/api.ts` and Socket.IO auth-error refresh in `frontend/src/App.tsx`, verified by Playwright E2E (`e2e/auth.spec.ts`).
   - **F-06 (`medium`)**: Resolved all 6 high transitive advisories via SemVer-compatible `overrides` (`effect: ^3.22.6`, `ws: ^8.23.1`); `npm audit` now reports `0 vulnerabilities` in both `backend` and `frontend`.
+  - **F-08 (`low`)**: Mounted a dedicated `auth-logout` rate limiter (`RATE_LIMIT_REFRESH_MAX`, default `120`/min per IP) on `/api/auth/logout` in `backend/src/app.ts`; covered in `backend/tests/rateLimit.middleware.test.ts`.
+  - **F-09 (`low`)**: Mapped exposed `4xx` body-parser/client errors (`expose === true` with `400..499` status, e.g. `415 encoding.unsupported`) in `backend/src/middleware/errorHandler.ts` without falling through to `500`; covered in `backend/tests/error-handler.test.ts`.
+  - **F-10 (`low`)**: Added `excludeIds` paging (up to 10 pages per sweep) in `KnowledgeDocumentRepository.findStaleUnfinished` and `reconcileStuckKnowledgeDocuments` so active jobs never starve newer stuck rows; covered in `backend/tests/knowledgeReconciliation.test.ts`.
   - **F-13 (`low`)**: Disabled login inputs and submit button while `isRestoringSession` is true (`frontend/src/App.tsx`), verified by Playwright E2E (`e2e/auth.spec.ts`).
 - **Open (medium/low, tracked instead of silently ignored)**:
   - **F-04 (`medium`, UNVERIFIED on hosted)**: Cross-site `SameSite=None` refresh cookies can be blocked by Safari ITP / third-party cookie restrictions if frontend and backend sit on separate public-suffix domains; address as part of the hosting-plan revisit (`F-14`) by serving frontend and API on a same-site domain or proxy so cookies can stay `SameSite=Lax`.
   - **F-07 (`low`)**: Fail-closed rate-limit table (`DEFAULT_MAX_ENTRIES = 10_000`) could be exhausted by a `/48` IPv6 flood; consider secondary `/48` bucketing or evicting under-limit entries if needed.
-  - **F-08 (`low`)**: `POST /api/auth/logout` is currently skipped by both the auth and API rate limiters; consider a dedicated generous limiter.
-  - **F-09 (`low`)**: `errorHandler.ts` maps `entity.too.large` and `entity.parse.failed` explicitly, while rare body-parser 4xx errors (`encoding.unsupported`, `charset.unsupported`) still fall through to `500`.
-  - **F-10 (`low`)**: `findStaleUnfinished` takes the oldest 50 rows; if 50+ rows still have active jobs, newer stuck rows wait until those finish.
-  - **F-11 (`low`, pre-existing)**: Python `knowledge.py` writes `knowledge_documents.status` unconditionally without checking `status IN ('PENDING','PROCESSING')` / `ingestionAttempt`; aligns with `CR-12`.
+  - **F-11 (`low`, pre-existing)**: Python `knowledge.py` writes `knowledge_documents.status` unconditionally without checking `status IN ('PENDING','PROCESSING')` / `ingestionAttempt`; aligns with `CR-12` (requires owner AI-boundary decision).
   - **F-12 (`low`)**: The `2.5mb` JSON parser for `POST /api/knowledge` runs before `authenticate` / `requireRole`.
   - **F-14 (`low`, owner decision recorded)**: Owner confirmed Vercel and Aiven Valkey are **not** approved (`AGENTS.md` approves Render and Neon only); hosting plan will be revisited before hosted deployment.
 

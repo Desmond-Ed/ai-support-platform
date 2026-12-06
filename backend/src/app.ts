@@ -49,6 +49,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
       }),
     );
     app.use(
+      '/api/auth/logout',
+      createRateLimiter({
+        windowMs,
+        max: options.rateLimitRefreshMax ?? env.RATE_LIMIT_REFRESH_MAX,
+        keyPrefix: 'auth-logout',
+      }),
+    );
+    app.use(
       '/api/auth',
       createRateLimiter({
         windowMs,

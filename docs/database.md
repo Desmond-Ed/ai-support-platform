@@ -42,15 +42,16 @@ implementing (not changing) the approved architecture:
 
 - **Node/Prisma writes**: `User`, `RefreshToken`, `Conversation`,
   `Message`, `Ticket`, `TicketAssignment`, `AgentAvailability`,
-  `Notification`, `ConversationFeedback`, and `AuditLog`. This is
-  "application state" per the ownership rule - Python never writes these.
+  `Notification`, `ConversationFeedback`, `AuditLog`, and all
+  `KnowledgeDocument` lifecycle columns (`status`, `errorMessage`,
+  `ingestionAttempt`, and moderation fields). This is "application state" per
+  the ownership rule - Python never writes these.
 - **Python writes directly** (via psycopg, not this Prisma client -
-  Prisma Client is TS-only): `KnowledgeChunk`, `Embedding`, and
-  `KnowledgeDocument.status`/`errorMessage` during ingestion. Node still
-  *creates* the initial `KnowledgeDocument` row (status `PENDING`) and
-  enqueues the BullMQ job - Python only writes once it is actually
-  processing. This matches the established ingestion workflow. See
-  `docs/ai.md` for the full reasoning.
+  Prisma Client is TS-only): `KnowledgeChunk` and `Embedding` during ingestion.
+  Python reads `KnowledgeDocument.content` read-only and never updates
+  `KnowledgeDocument.status`/`errorMessage`; Node owns all document status
+  transitions (`PENDING` → `PROCESSING` → `READY`/`FAILED`). See `docs/ai.md`
+  for the full reasoning.
 - **Moderation and audit are Node-owned**: Python must not write
   `moderationStatus`, moderation metadata, ingestion attempts, retry state,
   tickets, notifications, or audit rows. Node bumps `moderationVersion`,

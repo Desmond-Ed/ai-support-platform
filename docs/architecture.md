@@ -8,7 +8,7 @@ state verified in the repository and Docker Compose environment.
 ```mermaid
 flowchart TB
     subgraph Client
-        FE["Frontend<br/>React + Vite + TS + Tailwind<br/>(Vercel)"]
+        FE["Frontend<br/>React + Vite + TS + Tailwind<br/>(Render Static Site)"]
     end
 
     subgraph NodeBackend["Backend - Node.js + Express + TS (Render)"]
@@ -71,11 +71,10 @@ flowchart TB
 
 ## Deploy targets
 
-- Frontend -> Vercel
+- Frontend -> Render Static Site (free, with `/api/*` rewrite to backend for first-party `SameSite=Lax` refresh cookies)
 - Backend and AI service -> Render free Web Services (Docker)
 - PostgreSQL + pgvector -> Neon free
-- Redis / BullMQ -> flat-rate Redis with `noeviction` (Aiven Valkey free
-  preferred; Redis Cloud free fallback)
+- Redis / BullMQ / Socket.IO -> Render free Key Value (Valkey, 25 MB, `noeviction`)
 
 Render free services sleep after inactivity and cold-start on the next
 request. The deployment plan accepts that behavior: chat has the existing
@@ -101,10 +100,10 @@ backend reads `PORT` from the environment and defaults to 4000. Knowledge
 document creation persists `PENDING`, writes a submission audit, and enqueues
 asynchronous ingestion with a deterministic job ID; the AI service performs
 bounded paragraph-aware chunking. Ingestion uses four BullMQ attempts with
-exponential backoff, and the AI service only marks a document `FAILED` on the
-final attempt. The worker also reconciles a still-unfinished document to
-`FAILED` if the final HTTP attempt is aborted before the AI service can update
-it. Provider-backed embeddings and pgvector writes use Gemini
+exponential backoff. Node owns all `knowledge_documents.status` transitions
+(`PROCESSING` -> `READY`/`FAILED`, guarded on `status IN ('PENDING',
+'PROCESSING')`) and runs a periodic stale-ingestion reconciliation sweep; Python
+writes only `knowledge_chunks` and `embeddings`. Provider-backed embeddings and pgvector writes use Gemini
 `gemini-embedding-001` by default (OpenAI `text-embedding-3-small` is still
 supported) and are validated at 1536 dimensions. Chat can use OpenAI, DeepSeek
 direct (`deepseek-flash`), or an OpenAI-compatible provider such as NVIDIA
@@ -126,7 +125,7 @@ enforced against conversation ownership and agent assignment
 before room joins (admins may subscribe to any conversation); the
 frontend exposes a reusable client and event hook. Express and Socket.IO read
 the same comma-separated `CORS_ORIGIN` value; the AI service reads a JSON-list
-`CORS_ORIGINS` value. Deployed Vercel origins are supplied through environment
+`CORS_ORIGINS` value. Deployed frontend origins are supplied through environment
 variables with no per-deploy code changes.
 
 Phase 11 real-time delivery uses `user:{id}` and authorized
@@ -156,5 +155,5 @@ AI tests/Ruff including a database-backed retrieval test, a clean migration, a
 forward migration over legacy data, and the full isolated Playwright suite.
 Hosted GitHub Actions run `40545993649` passed all five jobs on PR #1, and
 post-merge `main` run `40590896540` passed all five jobs. Deployment
-preparation is implemented, but no hosted Render/Neon/Vercel deployment has
+preparation is implemented, but no hosted Render/Neon deployment has
 been executed from this repository yet.

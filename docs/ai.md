@@ -24,17 +24,18 @@ fact.
 
 ## Data ownership across the service boundary
 
-Node owns users, tickets, conversations, auth, knowledge-document lifecycle,
+Node owns users, tickets, conversations, auth, knowledge-document lifecycle
+(including all `KnowledgeDocument.status`/`errorMessage` transitions),
 moderation, retry state, and audit logs. Python owns AI processing and the
 derived `knowledge_chunks` and `embeddings` tables and writes them directly
 through SQL; sending thousands of vector values over HTTP would be wasteful.
-Python may update only `KnowledgeDocument.status`/`errorMessage` during
-ingestion. It must not write moderation state, ingestion attempts, retry state,
-tickets, notifications, or audit rows.
+Python reads `knowledge_documents.content` read-only and must not write
+document status, moderation state, ingestion attempts, retry state, tickets,
+notifications, or audit rows.
 
-The trade-off is that two services write to one database, and Python's raw SQL
-must track Prisma's column names. Moving document-status updates to Node remains
-a possible follow-up.
+The trade-off is that two services share one database, and Python's raw SQL
+must track Prisma's column names, while application-state writes remain
+strictly Node-owned.
 
 ## Chat provider configuration
 
@@ -165,22 +166,23 @@ restored when the socket/Redis connection recovers.
 - Reject and archive immediately remove a document from retrieval because the
   filter is evaluated at query time. Restore returns a document to review and
   does not publish it.
-- Ingestion failure is persisted by Python as `status = FAILED` plus
-  `errorMessage`. Node owns retry: it validates the current state, checks the
-  BullMQ job, claims `FAILED -> PENDING`, increments `ingestionAttempt`, and
-  enqueues `knowledge-document-<id>-retry-<attempt>`.
+- Ingestion status (`PROCESSING`, `READY`, and `FAILED` + `errorMessage`) is
+  persisted exclusively by Node's BullMQ worker (`processKnowledgeIngestionJob`),
+  guarded on `status IN ('PENDING', 'PROCESSING')`. Node owns retry: it
+  validates the current state, checks the BullMQ job, claims
+  `FAILED -> PENDING`, increments `ingestionAttempt`, and enqueues
+  `knowledge-document-<id>-retry-<attempt>`.
 - If retry enqueueing fails, Node restores `FAILED` and records
   `KNOWLEDGE_INGESTION_RETRY_ENQUEUE_FAILED`. BullMQ owns the automatic retry:
   four attempts with exponential backoff starting at 30 seconds. Each HTTP
   attempt has a 30-second timeout, which tolerates a Render free-service cold
   start without leaving the document stuck.
-- Node passes `attempt` and `maxAttempts` to Python. Python only writes `FAILED`
-  on the final attempt; earlier failures leave the document eligible for the
-  next attempt. If the final request is aborted before Python can update the row,
-  the worker reconciles a still-`PENDING`/`PROCESSING` document to `FAILED`.
-  Automatic retries reuse the deterministic job ID, so they cannot double-create
-  chunks concurrently. Manual retry remains Node-owned and still requires the
-  document to be `FAILED`.
+- Node transitions the document to `PROCESSING` before calling Python, marks it
+  `READY` on HTTP 200, and marks it `FAILED` only on the final attempt (earlier
+  failures leave the document eligible for the next BullMQ retry). Automatic
+  retries reuse the deterministic job ID, so they cannot double-create chunks
+  concurrently. Manual retry remains Node-owned and still requires the document
+  to be `FAILED`.
 - A Node-owned periodic reconciliation sweep (`startKnowledgeReconciliationSweep`,
   initial run 30 seconds after startup then every 5 minutes with a 15-minute
   staleness threshold) inspects unfinished `PENDING`/`PROCESSING` documents,

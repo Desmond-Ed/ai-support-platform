@@ -13,7 +13,7 @@ Blueprint is provided in [`render.yaml`](../render.yaml).
 | AI service (Python/FastAPI) | Render Web Service (Docker) | Free ($0/mo) | `ai-service/Dockerfile.prod`, health check `/api/health`, readiness `/api/ready`, binds Render's `PORT` |
 | Redis / BullMQ / Socket.IO | Render Key Value (Valkey) | Free ($0/mo) | 25 MB RAM, 50 connections, in-memory only, `maxmemoryPolicy: noeviction` |
 | Database (PostgreSQL 16 + `pgvector`) | Neon Postgres | Free ($0/mo) | 1 GB storage, 100 CU-hours/mo, scales to zero after 5 min idle |
-| Embeddings / LLM | Gemini API free tier + OpenAI-compatible or DeepSeek chat | Free / low-cost | `EMBEDDINGS_PROVIDER=gemini` (`gemini-embedding-001`, 1536d) is default |
+| Embeddings / LLM | Gemini API free tier (`gemini-embedding-001` + `gemini-3.5-flash-lite`) | Free ($0/mo) | Single `GEMINI_API_KEY` for both chat and 1536d embeddings; `openai-compatible`, `deepseek`, and `openai` also supported |
 
 ### Why Render Static Site `/api/*` Rewrite Matters
 
@@ -63,9 +63,8 @@ in-memory access JWT (`auth: { token }`), so it does not rely on cookies.
 2. Fill in the prompted `sync: false` environment variables:
    - **`ai-support-ai`**:
      - `DATABASE_URL`: Neon pooled URL
-     - `GEMINI_API_KEY`: Google AI Studio key (for default `gemini-embedding-001`)
-     - `LLM_PROVIDER`: `openai_compatible` (or `deepseek` / `openai`)
-     - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (or `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`)
+     - `GEMINI_API_KEY`: Google AI Studio key (used for both `EMBEDDINGS_PROVIDER=gemini` and `LLM_PROVIDER=gemini`)
+     - `GEMINI_CHAT_MODEL`: `gemini-3.5-flash-lite` (override if your AI Studio free tier uses a different active Gemini model)
      - `CORS_ORIGINS`: `["https://<frontend>.onrender.com"]`
    - **`ai-support-backend`**:
      - `DATABASE_URL`: Neon pooled URL
@@ -136,9 +135,10 @@ missing and creates only that admin (never the development accounts).
 | `PORT` | injected | Render sets it; `Dockerfile.prod` binds `${PORT:-8000}`. |
 | `DATABASE_URL` | yes | Neon pooled URL with `sslmode=require`. |
 | `EMBEDDINGS_PROVIDER` | no | `gemini` (default, `gemini-embedding-001`) or `openai` (`text-embedding-3-small`). Never mix in one DB. |
-| `GEMINI_API_KEY` | when `EMBEDDINGS_PROVIDER=gemini` | Google AI Studio key. |
-| `LLM_PROVIDER` | no | `openai` (default), `deepseek`, or `openai_compatible`. |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | when `openai_compatible` | Generic OpenAI-compatible chat endpoint. |
+| `GEMINI_API_KEY` | when `EMBEDDINGS_PROVIDER=gemini` or `LLM_PROVIDER=gemini` | Google AI Studio key. |
+| `LLM_PROVIDER` | no | `gemini` (default), `openai`, `deepseek`, or `openai-compatible`. |
+| `GEMINI_CHAT_MODEL` | no | Defaults to `gemini-3.5-flash-lite` when `LLM_PROVIDER=gemini`. |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | when `LLM_PROVIDER=openai-compatible` | Generic OpenAI-compatible chat endpoint (e.g., Groq or NVIDIA Build). |
 | `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` | per provider | Required only when selected. |
 | `CORS_ORIGINS` | yes | JSON array of allowed origins (e.g. `["https://<frontend>.onrender.com"]`). |
 

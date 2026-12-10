@@ -260,3 +260,23 @@ def test_chat_returns_clean_503_when_rate_limit_retries_are_exhausted(monkeypatc
     assert response.json() == {
         "detail": "AI provider is temporarily unavailable; please retry shortly"
     }
+
+
+def test_chat_logs_unexpected_llm_exception_without_leaking_detail(monkeypatch, caplog):
+    async def broken_model(_llm, _messages):
+        raise RuntimeError("404 NOT_FOUND: models/gemini-3.5-flash-lite is not found")
+
+    monkeypatch.setattr(chat_api, "retrieve_context", lambda query, limit=4: [])
+    monkeypatch.setattr(chat_api, "get_llm", lambda: FakeGroundedLLM())
+    monkeypatch.setattr(chat_api, "invoke_with_retry", broken_model)
+
+    with caplog.at_level("ERROR", logger="app.api.chat"):
+        response = TestClient(app).post(
+            "/api/chat",
+            json={"conversation_id": "conversation-err", "message": "When do refunds arrive?"},
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "AI service unavailable"}
+    assert "404 NOT_FOUND" not in response.text
+    assert any("Chat LLM invocation failed" in rec.message for rec in caplog.records)

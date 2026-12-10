@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
 
 from app.core.config import get_settings
@@ -11,6 +13,7 @@ from app.rag.safety import split_contexts, wrap_contexts
 from app.retrieval.service import retrieve_context
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -54,11 +57,19 @@ async def chat(request: ChatRequest) -> ChatResponse:
         )
         content = response_text(response.content)
     except LLMUnavailableError as exc:
+        logger.warning(
+            "Chat LLM provider unavailable after retries",
+            extra={"provider": get_settings().LLM_PROVIDER},
+        )
         raise HTTPException(
             status_code=503,
             detail="AI provider is temporarily unavailable; please retry shortly",
         ) from exc
     except Exception as exc:
+        logger.exception(
+            "Chat LLM invocation failed",
+            extra={"provider": get_settings().LLM_PROVIDER},
+        )
         raise HTTPException(status_code=503, detail="AI service unavailable") from exc
 
     content = append_uncovered_relevant_sentences(request.message, contexts, content)

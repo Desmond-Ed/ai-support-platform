@@ -75,6 +75,18 @@ export function KnowledgeModerationPanel({ token }: { token: string }) {
     };
   }, [token, moderationStatus, ingestionStatus, search, page, refreshKey]);
 
+  const hasInFlightIngestion = documents.some(
+    (doc) => doc.status === 'PENDING' || doc.status === 'PROCESSING',
+  );
+
+  useEffect(() => {
+    if (!hasInFlightIngestion) return;
+    const timer = window.setInterval(() => {
+      setRefreshKey((value) => value + 1);
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [hasInFlightIngestion]);
+
   async function selectDocument(documentId: string) {
     setError('');
     setNotice('');

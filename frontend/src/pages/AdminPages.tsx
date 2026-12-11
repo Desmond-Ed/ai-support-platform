@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnalyticsPanel } from '../components/admin/AnalyticsPanel';
 import { AuditLogPanel } from '../components/admin/AuditLogPanel';
 import { KnowledgeModerationPanel } from '../components/admin/KnowledgeModerationPanel';
+import { KnowledgeUploadForm } from '../components/admin/KnowledgeUploadForm';
 import { useAuth } from '../context/AuthContext';
 import { api, type UserRole } from '../services/api';
 
@@ -12,7 +14,13 @@ export function AdminAnalyticsPage() {
 
 export function AdminKnowledgePage() {
   const { token } = useAuth();
-  return <KnowledgeModerationPanel token={token} />;
+  const [reloadKey, setReloadKey] = useState(0);
+  return (
+    <div>
+      <KnowledgeUploadForm token={token} onCreated={() => setReloadKey((k) => k + 1)} />
+      <KnowledgeModerationPanel key={reloadKey} token={token} />
+    </div>
+  );
 }
 
 export function AdminAuditPage() {

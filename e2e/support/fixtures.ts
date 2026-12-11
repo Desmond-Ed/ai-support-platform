@@ -32,14 +32,19 @@ export async function waitForAuthenticated(page: Page, role: Role): Promise<void
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 
   if (role === 'CUSTOMER') {
-    await expect(page.getByText('Signed in as a customer')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your conversations' })).toBeVisible();
+    await expect(page).toHaveURL(/\/chat/);
     await expect(page.getByTestId('customer-chat')).toHaveAttribute('data-loaded', 'true');
     return;
   }
 
-  await expect(page.getByText('Assigned ticket queue', { exact: true })).toBeVisible();
-  await expect(page.getByText('Ticket analytics', { exact: true })).toBeVisible();
+  if (role === 'AGENT') {
+    await expect(page).toHaveURL(/\/inbox/);
+    await expect(page.getByText('Assigned ticket queue', { exact: true })).toBeVisible();
+    return;
+  }
+
+  await expect(page).toHaveURL(/\/admin\/analytics/);
+  await expect(page.getByTestId('analytics-panel')).toBeVisible();
 }
 
 export async function login(

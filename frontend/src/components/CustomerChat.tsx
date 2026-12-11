@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { Conversation, ConversationMessage } from '../services/api';
-import { api } from '../services/api';
-import { createSocket, type ClientEvents, type RealtimeEvents } from '../services/socket';
-import type { Socket } from 'socket.io-client';
-
-type ConversationExchange = {
-  customerMessage?: ConversationMessage;
-  replies: ConversationMessage[];
-};
+import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { CheckCircle2, Menu, Plus, WifiOff, X } from 'lucide-react';
+import { useSocket } from '../context/SocketContext';
+import { api, type Conversation, type ConversationMessage } from '../services/api';
+import type { RealtimeEvents } from '../services/socket';
+import { cn } from '../utils/cn';
+import { Composer } from './chat/Composer';
+import { FeedbackPrompt } from './chat/FeedbackPrompt';
+import { HandoffCard } from './chat/HandoffCard';
+import { MessageList } from './chat/MessageList';
+import { StatusStrip } from './chat/StatusStrip';
 
 function mergeMessages(
   current: ConversationMessage[],
@@ -20,47 +22,28 @@ function mergeMessages(
   );
 }
 
-function groupMessages(messages: ConversationMessage[]): ConversationExchange[] {
-  const exchanges: ConversationExchange[] = [];
-  for (const message of messages) {
-    if (message.senderType === 'CUSTOMER') {
-      exchanges.push({ customerMessage: message, replies: [] });
-    } else if (exchanges.length === 0) {
-      exchanges.push({ replies: [message] });
-    } else {
-      exchanges[exchanges.length - 1].replies.push(message);
-    }
-  }
-  return exchanges;
-}
-
-function senderLabel(senderType: ConversationMessage['senderType']): string {
-  return senderType === 'AI' ? 'Support' : senderType === 'SYSTEM' ? 'Service update' : 'Support agent';
-}
-
-function statusLabel(status: Conversation['status']): string {
-  return status.replaceAll('_', ' ').toLowerCase();
-}
-
-function statusClass(status: Conversation['status']): string {
+function statusPillClass(status: Conversation['status']): string {
   if (status === 'ESCALATED' || status === 'WITH_AGENT') {
-    return 'bg-amber-tint text-amber-ink';
+    return 'bg-[var(--status-waiting-bg)] text-[var(--status-waiting-fg)]';
   }
-  if (status === 'RESOLVED') {
-    return 'bg-resolved-tint text-resolved-ink';
+  if (status === 'RESOLVED' || status === 'CLOSED') {
+    return 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]';
   }
-  return 'bg-ground text-muted-ink';
+  return 'bg-[var(--surface-raised)] text-[var(--text-secondary)]';
 }
 
 export function CustomerChat({ token }: { token: string }) {
+  const { conversationId: routeConversationId } = useParams();
+  const navigate = useNavigate();
+  const { socket, isConnected, subscribeConversation } = useSocket();
+
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(routeConversationId ?? null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [draft, setDraft] = useState('');
-  const socketRef = useRef<Socket<RealtimeEvents, ClientEvents> | null>(null);
+  const [failedDraft, setFailedDraft] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [isCreating, setIsCreating] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isHandingOff, setIsHandingOff] = useState(false);
@@ -68,115 +51,102 @@ export function CustomerChat({ token }: { token: string }) {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [error, setError] = useState('');
   const [degraded, setDegraded] = useState(false);
+  const [railOpen, setRailOpen] = useState(false);
   const [feedbackRating, setFeedbackRating] = useState(0);
   const [feedbackComment, setFeedbackComment] = useState('');
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
 
-  const activeConversation = conversations.find((conversation) => conversation.id === activeId) ?? null;
-  const showBanner = degraded || activeConversation?.status === 'ESCALATED' || activeConversation?.status === 'WITH_AGENT';
+  const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
+  const showHandoff =
+    degraded || activeConversation?.status === 'ESCALATED' || activeConversation?.status === 'WITH_AGENT';
+  const latestCustomerSummary =
+    [...messages].reverse().find((m) => m.senderType === 'CUSTOMER')?.content ??
+    'Customer requested assistance from a human support agent.';
 
   useEffect(() => {
     let active = true;
-    api.listConversations(token)
+    api
+      .listConversations(token)
       .then(({ conversations: loaded }) => {
         if (!active) return;
         setConversations(loaded);
-        setIsLoadingHistory(loaded.length > 0);
-        setActiveId((current) => current ?? loaded[0]?.id ?? null);
+        const preferred =
+          (routeConversationId && loaded.some((c) => c.id === routeConversationId)
+            ? routeConversationId
+            : loaded[0]?.id) ?? null;
+        setActiveId((current) => current ?? preferred);
+        setIsLoadingHistory(Boolean(preferred));
       })
-      .catch((loadError: Error) => active && setError(loadError.message))
+      .catch((err: Error) => active && setError(err.message))
       .finally(() => active && setIsLoading(false));
     return () => {
       active = false;
     };
-  }, [token]);
-
-  useEffect(() => {
-    const client = createSocket(token);
-    socketRef.current = client;
-    return () => {
-      client.disconnect();
-      socketRef.current = null;
-    };
-  }, [token]);
+  }, [token, routeConversationId]);
 
   useEffect(() => {
     if (!activeId) return;
-
     let active = true;
-    const conversationId = activeId;
-    const subscription = { resource: 'conversation' as const, resourceId: conversationId };
-    const client = socketRef.current;
+    const convId = activeId;
 
-    const receiveMessage = (event: Parameters<RealtimeEvents['conversation_message']>[0]) => {
-      if (event.conversationId !== conversationId) return;
-      setMessages((current) => mergeMessages(current, [{
-        id: event.messageId,
-        conversationId: event.conversationId,
-        senderType: event.senderType,
-        senderId: event.senderId,
-        content: event.content,
-        createdAt: event.createdAt,
-      }]));
-    };
-
-    const subscribe = () => {
-      client?.emit('subscribe', subscription, (acknowledgement) => {
-        if (!active) return;
-        if (!acknowledgement.ok) {
-          setError('Unable to subscribe to this conversation.');
-          return;
-        }
-        setIsSubscribed(true);
-      });
+    const handleMessage = (event: Parameters<RealtimeEvents['conversation_message']>[0]) => {
+      if (event.conversationId !== convId) return;
+      setMessages((current) =>
+        mergeMessages(current, [
+          {
+            id: event.messageId,
+            conversationId: event.conversationId,
+            senderType: event.senderType,
+            senderId: event.senderId,
+            content: event.content,
+            createdAt: event.createdAt,
+          },
+        ]),
+      );
     };
 
     const refreshHistory = async () => {
       try {
-        const { messages: history } = await api.getMessages(token, conversationId);
+        const { messages: history } = await api.getMessages(token, convId);
         if (active) setMessages((current) => mergeMessages(current, history));
-      } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load conversation history.');
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load conversation.');
       } finally {
         if (active) setIsLoadingHistory(false);
       }
     };
 
-    const onConnect = () => {
-      subscribe();
-      void refreshHistory();
-    };
+    const unsubscribe = subscribeConversation(convId, (ok) => {
+      if (!active) return;
+      setIsSubscribed(ok);
+      if (!ok && socket?.connected) setError('Unable to subscribe to this conversation.');
+    });
 
-    if (client) {
-      client.on('conversation_message', receiveMessage);
-      client.on('connect', onConnect);
-      if (client.connected) subscribe();
-    }
-
+    socket?.on('conversation_message', handleMessage);
     void refreshHistory();
 
     return () => {
       active = false;
       setIsSubscribed(false);
-      if (client) {
-        client.off('conversation_message', receiveMessage);
-        client.off('connect', onConnect);
-        client.emit('unsubscribe', subscription);
-      }
+      socket?.off('conversation_message', handleMessage);
+      unsubscribe();
     };
-  }, [activeId, historyRefreshKey, token]);
+  }, [activeId, token, socket, subscribeConversation]);
 
-  function openConversation(conversationId: string) {
+  function selectConversation(conversationId: string) {
+    const conv = conversations.find((c) => c.id === conversationId);
+    setActiveId(conversationId);
     setMessages([]);
     setError('');
     setDegraded(false);
-    setFeedbackRating(conversations.find((item) => item.id === conversationId)?.feedback?.rating ?? 0);
-    setFeedbackComment(conversations.find((item) => item.id === conversationId)?.feedback?.comment ?? '');
-    setFeedbackSubmitted(false);
+    setFailedDraft(null);
     setIsLoadingHistory(true);
-    setActiveId(conversationId);
-    setHistoryRefreshKey((current) => current + 1);
+    setFeedbackRating(conv?.feedback?.rating ?? 0);
+    setFeedbackComment(conv?.feedback?.comment ?? '');
+    setFeedbackSubmitted(Boolean(conv?.feedback));
+    setRailOpen(false);
+    navigate(`/chat/${conversationId}`, { replace: true });
   }
 
   async function createConversation() {
@@ -185,43 +155,45 @@ export function CustomerChat({ token }: { token: string }) {
     try {
       const { conversation } = await api.createConversation(token);
       setConversations((current) => [conversation, ...current]);
-      setMessages([]);
-      setIsLoadingHistory(true);
-      setError('');
       setActiveId(conversation.id);
+      setMessages([]);
       setDegraded(false);
+      setFailedDraft(null);
       setFeedbackRating(0);
       setFeedbackComment('');
       setFeedbackSubmitted(false);
-    } catch (createError) {
-      setError(createError instanceof Error ? createError.message : 'Unable to create conversation.');
+      setRailOpen(false);
+      navigate(`/chat/${conversation.id}`, { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create conversation.');
     } finally {
       setIsCreating(false);
     }
   }
 
-  async function sendMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const content = draft.trim();
-    if (!activeConversation || !content || isSending) return;
-
+  async function sendContent(content: string) {
+    if (!activeConversation || !content.trim() || isSending) return;
     setError('');
+    setFailedDraft(null);
     setIsSending(true);
     try {
-      const response = await api.sendMessage(token, activeConversation.id, content);
-      setMessages((current) => mergeMessages(current, [
-        response.customerMessage,
-        response.assistantMessage,
-      ]));
+      const response = await api.sendMessage(token, activeConversation.id, content.trim());
+      setMessages((current) => mergeMessages(current, [response.customerMessage, response.assistantMessage]));
       setDegraded(Boolean(response.degraded) || response.assistantMessage.senderType === 'SYSTEM');
       setDraft('');
       const { conversations: refreshed } = await api.listConversations(token);
       setConversations(refreshed);
-    } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : 'Unable to send message.');
+    } catch (err) {
+      setFailedDraft(content.trim());
+      setError(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setIsSending(false);
     }
+  }
+
+  function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void sendContent(draft);
   }
 
   async function requestHandoff() {
@@ -230,12 +202,10 @@ export function CustomerChat({ token }: { token: string }) {
     setIsHandingOff(true);
     try {
       const { conversation } = await api.requestHandoff(token, activeConversation.id);
-      setConversations((current) => current.map((item) => (
-        item.id === conversation.id ? conversation : item
-      )));
+      setConversations((current) => current.map((c) => (c.id === conversation.id ? conversation : c)));
       setDegraded(false);
-    } catch (handoffError) {
-      setError(handoffError instanceof Error ? handoffError.message : 'Unable to contact a support agent.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to contact a support agent.');
     } finally {
       setIsHandingOff(false);
     }
@@ -247,11 +217,9 @@ export function CustomerChat({ token }: { token: string }) {
     setIsResolving(true);
     try {
       const { conversation } = await api.markResolved(token, activeConversation.id);
-      setConversations((current) => current.map((item) => (
-        item.id === conversation.id ? conversation : item
-      )));
-    } catch (resolveError) {
-      setError(resolveError instanceof Error ? resolveError.message : 'Unable to resolve conversation.');
+      setConversations((current) => current.map((c) => (c.id === conversation.id ? conversation : c)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to resolve conversation.');
     } finally {
       setIsResolving(false);
     }
@@ -260,7 +228,6 @@ export function CustomerChat({ token }: { token: string }) {
   async function submitFeedback(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeConversation || feedbackRating === 0 || isSubmittingFeedback) return;
-
     setError('');
     setIsSubmittingFeedback(true);
     try {
@@ -269,8 +236,8 @@ export function CustomerChat({ token }: { token: string }) {
         ...(feedbackComment.trim() ? { comment: feedbackComment.trim() } : {}),
       });
       setFeedbackSubmitted(true);
-    } catch (feedbackError) {
-      setError(feedbackError instanceof Error ? feedbackError.message : 'Unable to submit feedback.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit feedback.');
     } finally {
       setIsSubmittingFeedback(false);
     }
@@ -281,56 +248,43 @@ export function CustomerChat({ token }: { token: string }) {
       data-testid="customer-chat"
       data-loaded={isLoading ? 'false' : 'true'}
       data-subscribed={isSubscribed ? 'true' : 'false'}
-      aria-labelledby="customer-chat-heading"
-      className="mb-8 rounded-xl border border-line bg-ground p-4 text-ink sm:p-5"
+      aria-label="Customer support chat"
+      className="flex min-h-[calc(100vh-4rem)] flex-1 bg-[var(--surface-canvas)] text-[var(--text-primary)]"
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-        <div>
-          <p className="font-sans text-xs font-medium uppercase text-muted-ink">Support</p>
-          <h2 id="customer-chat-heading" className="mt-1 font-sans text-lg font-semibold">Your conversations</h2>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            data-testid="chat-mark-resolved"
-            type="button"
-            className="rounded-lg border border-resolved-ink px-3 py-2 font-sans text-sm font-semibold text-resolved-ink disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={!activeConversation || activeConversation.status === 'RESOLVED' || activeConversation.status === 'CLOSED' || isResolving}
-            onClick={markResolved}
-          >
-            {isResolving ? 'Resolving…' : 'This solved my problem'}
-          </button>
-          <button
-            data-testid="chat-handoff"
-            type="button"
-            className="rounded-lg bg-amber-tint px-3 py-2 font-sans text-sm font-semibold text-amber-ink disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={!activeConversation || isHandingOff}
-            onClick={requestHandoff}
-          >
-            {isHandingOff ? 'Contacting…' : 'Talk to a person'}
-          </button>
+      {/* Left rail: 264px on desktop, slide-over on mobile */}
+      <aside
+        aria-label="Conversation list"
+        className={cn(
+          'w-[264px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3',
+          railOpen ? 'fixed inset-y-16 left-0 z-30 flex shadow-lg md:static md:shadow-none' : 'hidden md:flex',
+        )}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
           <button
             data-testid="chat-new"
             type="button"
-            className="rounded-lg bg-ink px-3 py-2 font-sans text-sm font-semibold text-ground disabled:opacity-60"
             disabled={isCreating}
-            onClick={createConversation}
+            onClick={() => void createConversation()}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[var(--accent-primary-fg)] transition hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
           >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             {isCreating ? 'Creating…' : 'New conversation'}
           </button>
+          <button
+            type="button"
+            aria-label="Close conversation list"
+            onClick={() => setRailOpen(false)}
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] md:hidden"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
-      </div>
 
-      {error && <p className="mb-4 rounded-lg bg-amber-tint px-3 py-2 font-sans text-sm text-amber-ink" role="alert">{error}</p>}
-      {showBanner && (
-        <p data-testid="chat-banner" className="mb-4 rounded-lg bg-amber-tint px-3 py-2 font-sans text-sm text-amber-ink">
-          A support agent will follow up
-        </p>
-      )}
-
-      <div className="grid min-h-[24rem] gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
-        <nav aria-label="Conversation list" className="space-y-2 border-b border-line pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-3">
-          {isLoading && <p className="px-2 py-3 font-sans text-sm text-muted-ink">Loading conversations…</p>}
-          {!isLoading && conversations.length === 0 && <p className="px-2 py-3 font-sans text-sm text-muted-ink">No conversations yet.</p>}
+        <nav className="flex-1 space-y-1.5 overflow-y-auto">
+          {isLoading && <p className="px-2 py-3 text-xs text-[var(--text-muted)]">Loading conversations…</p>}
+          {!isLoading && conversations.length === 0 && (
+            <p className="px-2 py-3 text-xs text-[var(--text-muted)]">No conversations yet.</p>
+          )}
           {conversations.map((conversation) => (
             <button
               key={conversation.id}
@@ -338,128 +292,152 @@ export function CustomerChat({ token }: { token: string }) {
               data-conversation-id={conversation.id}
               type="button"
               aria-pressed={conversation.id === activeId}
-              className={`w-full rounded-lg border border-line px-3 py-2 text-left ${conversation.id === activeId ? 'bg-white/70' : 'bg-ground hover:bg-white/50'}`}
-              onClick={() => openConversation(conversation.id)}
+              onClick={() => selectConversation(conversation.id)}
+              className={cn(
+                'w-full rounded-lg border px-3 py-2.5 text-left transition',
+                conversation.id === activeId
+                  ? 'border-[var(--accent-primary)]/40 bg-[var(--surface-accent-tint)]'
+                  : 'border-transparent bg-transparent hover:bg-[var(--surface-raised)]',
+              )}
             >
-              <span className="block font-sans text-sm font-medium text-ink">Conversation {conversation.id.slice(0, 8)}</span>
-              <span className={`mt-1 inline-block rounded px-2 py-0.5 font-sans text-xs font-medium ${statusClass(conversation.status)}`}>
-                {statusLabel(conversation.status)}
+              <span className="block truncate text-xs font-semibold text-[var(--text-primary)]">
+                Conversation {conversation.id.slice(0, 8)}
+              </span>
+              <span
+                className={cn(
+                  'mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium capitalize',
+                  statusPillClass(conversation.status),
+                )}
+              >
+                {conversation.status.replaceAll('_', ' ').toLowerCase()}
               </span>
             </button>
           ))}
         </nav>
+      </aside>
 
-        <div className="flex min-h-[24rem] min-w-0 flex-col">
-          {activeConversation ? (
-            <>
-              <div aria-live="polite" className="mb-3 flex-1 overflow-y-auto rounded-lg border border-line bg-white/50 px-4 py-2">
-                {messages.length === 0 && !isLoadingHistory && <p className="py-8 text-center font-sans text-sm text-muted-ink">Send a message to start this conversation.</p>}
-                {groupMessages(messages).map((exchange, index) => (
-                  <article
-                    key={exchange.customerMessage?.id ?? exchange.replies[0]?.id ?? index}
-                    data-testid="chat-exchange"
-                    className="border-b border-line py-4 last:border-b-0"
-                  >
-                    {exchange.customerMessage && (
-                      <div data-testid="chat-message" data-sender-type="CUSTOMER" className="mb-4">
-                        <p className="mb-1 font-sans text-xs font-semibold uppercase tracking-wide text-muted-ink">Your question</p>
-                        <p className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-ink">
-                          {exchange.customerMessage.content}
-                        </p>
-                      </div>
-                    )}
-                    {exchange.replies.map((message) => (
-                      <div data-testid="chat-message" data-sender-type={message.senderType} key={message.id}>
-                        <p className="mb-1 font-sans text-xs font-semibold uppercase tracking-wide text-muted-ink">
-                          {senderLabel(message.senderType)}
-                        </p>
-                        <p className="whitespace-pre-wrap break-words font-serif text-xl leading-relaxed text-ink">
-                          {message.content}
-                        </p>
-                        {message.sources && message.sources.length > 0 && (
-                          <p className="mt-2 font-sans text-xs text-muted-ink">
-                            Sources: {message.sources.map((source) => source.title).join(', ')}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </article>
-                ))}
-              </div>
-              <form className="flex items-end gap-2" onSubmit={sendMessage}>
-                <textarea
-                  data-testid="chat-input"
-                  aria-label="Message"
-                  className="min-h-12 min-w-0 flex-1 resize-y rounded-lg border border-line bg-ground px-3 py-2 font-sans text-sm text-ink outline-none focus:border-amber-ink disabled:opacity-60"
-                  disabled={isSending}
-                  placeholder="Write a message…"
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  rows={2}
-                />
-                <button
-                  data-testid="chat-send"
-                  className="rounded-lg bg-ink px-4 py-2 font-sans text-sm font-semibold text-ground disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={isSending || !draft.trim()}
-                  type="submit"
-                >
-                  {isSending ? 'Sending…' : 'Send'}
-                </button>
-              </form>
-              {(activeConversation.status === 'RESOLVED' || activeConversation.status === 'CLOSED') && (
-                <form
-                  data-testid="chat-feedback"
-                  className="mt-3 rounded-lg border border-line bg-white/50 p-3"
-                  onSubmit={submitFeedback}
-                >
-                  {feedbackSubmitted ? (
-                    <p className="font-sans text-sm text-resolved-ink">Thanks for your feedback.</p>
-                  ) : (
-                    <>
-                      <p className="font-sans text-sm font-medium text-ink">How did we do?</p>
-                      <div className="mt-1 flex gap-1" role="group" aria-label="Conversation rating">
-                        {[1, 2, 3, 4, 5].map((rating) => (
-                          <button
-                            key={rating}
-                            type="button"
-                            data-testid={`chat-feedback-rating-${rating}`}
-                            aria-label={`${rating} out of 5`}
-                            aria-pressed={feedbackRating === rating}
-                            className={`rounded px-1.5 py-0.5 font-sans text-xl ${feedbackRating >= rating ? 'text-amber-ink' : 'text-muted-ink'}`}
-                            onClick={() => setFeedbackRating(rating)}
-                          >
-                            ★
-                          </button>
-                        ))}
-                      </div>
-                      <textarea
-                        data-testid="chat-feedback-comment"
-                        aria-label="Feedback comment"
-                        className="mt-2 min-h-10 w-full resize-y rounded-lg border border-line bg-ground px-3 py-2 font-sans text-sm text-ink outline-none focus:border-amber-ink"
-                        placeholder="Add a comment (optional)"
-                        value={feedbackComment}
-                        onChange={(event) => setFeedbackComment(event.target.value)}
-                        rows={2}
-                      />
-                      <button
-                        data-testid="chat-feedback-submit"
-                        className="mt-2 rounded-lg bg-ink px-3 py-1.5 font-sans text-sm font-semibold text-ground disabled:cursor-not-allowed disabled:opacity-50"
-                        disabled={feedbackRating === 0 || isSubmittingFeedback}
-                        type="submit"
-                      >
-                        {isSubmittingFeedback ? 'Submitting…' : 'Submit feedback'}
-                      </button>
-                    </>
-                  )}
-                </form>
-              )}
-            </>
-          ) : (
-            <div className="grid flex-1 place-items-center rounded-lg border border-line px-5 text-center font-sans text-sm text-muted-ink">
-              {isLoading ? 'Loading your conversations…' : 'Choose a conversation or start a new one.'}
-            </div>
+      {/* Main single-column chat pane */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {!isConnected && (
+          <div className="flex items-center justify-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-waiting-bg)] px-4 py-1.5 text-xs font-medium text-[var(--status-waiting-fg)]">
+            <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+            Reconnecting to live updates…
+          </div>
+        )}
+
+        {/* 72px header */}
+        <div className="flex min-h-[72px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              aria-label="Open conversation list"
+              onClick={() => setRailOpen(true)}
+              className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-primary)] md:hidden"
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {activeConversation ? (
+              <StatusStrip status={activeConversation.status} />
+            ) : (
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Your conversations</h2>
+            )}
+          </div>
+
+          {activeConversation && (
+            <button
+              data-testid="chat-mark-resolved"
+              type="button"
+              disabled={
+                activeConversation.status === 'RESOLVED' ||
+                activeConversation.status === 'CLOSED' ||
+                isResolving
+              }
+              onClick={() => void markResolved()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-success-fg)]/30 bg-[var(--status-success-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--status-success-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {isResolving ? 'Resolving…' : 'This solved my problem'}
+            </button>
           )}
         </div>
+
+        {/* Scrollable centered max-720px thread */}
+        <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+          <div className="mx-auto max-w-[720px]">
+            {error && !failedDraft && (
+              <p
+                role="alert"
+                className="mb-4 rounded-xl border border-[var(--status-danger-fg)]/20 bg-[var(--status-danger-bg)] px-4 py-2.5 text-sm text-[var(--status-danger-fg)]"
+              >
+                {error}
+              </p>
+            )}
+
+            {activeConversation ? (
+              <>
+                <MessageList
+                  messages={messages}
+                  isLoadingHistory={isLoadingHistory}
+                  isSending={isSending}
+                  failedMessage={failedDraft}
+                  onRetrySend={() => failedDraft && void sendContent(failedDraft)}
+                  onPickStarter={(prompt) => setDraft(prompt)}
+                />
+
+                {showHandoff && (
+                  <HandoffCard
+                    degraded={degraded}
+                    summary={latestCustomerSummary}
+                    estimatedWaitMinutes={null}
+                  />
+                )}
+
+                {(activeConversation.status === 'RESOLVED' ||
+                  activeConversation.status === 'CLOSED') && (
+                  <FeedbackPrompt
+                    rating={feedbackRating}
+                    comment={feedbackComment}
+                    submitted={feedbackSubmitted}
+                    isSubmitting={isSubmittingFeedback}
+                    onRatingChange={setFeedbackRating}
+                    onCommentChange={setFeedbackComment}
+                    onSubmit={submitFeedback}
+                  />
+                )}
+              </>
+            ) : (
+              <div className="my-12 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 text-center">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Start a conversation to get instant support.
+                </p>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Ask our AI assistant anything about our policies, or request a human specialist at
+                  any time.
+                </p>
+                <button
+                  type="button"
+                  disabled={isCreating}
+                  onClick={() => void createConversation()}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-primary-fg)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isCreating ? 'Creating…' : 'New conversation'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Docked composer */}
+        <Composer
+          draft={draft}
+          onDraftChange={setDraft}
+          onSubmit={handleSendSubmit}
+          onRequestHandoff={() => void requestHandoff()}
+          isSending={isSending}
+          isHandingOff={isHandingOff}
+          disabled={!activeConversation}
+        />
       </div>
     </section>
   );

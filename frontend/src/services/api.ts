@@ -2,9 +2,28 @@ const apiUrl = (
   import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:4000' : '')
 ).replace(/\/$/, '');
 
+export type UserRole = 'CUSTOMER' | 'AGENT' | 'ADMIN';
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+};
+
 export type AuthResponse = {
   accessToken: string;
-  user: { id: string; email: string; name: string; role: string };
+  user: AuthUser;
+};
+
+export type AdminUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  isActive: boolean;
+  createdAt: string;
+  agentAvailability?: { status: 'AVAILABLE' | 'BUSY' | 'OFFLINE'; updatedAt: string } | null;
 };
 
 export type Notification = {
@@ -112,16 +131,21 @@ export type AuditLog = {
 
 export type Ticket = {
   id: string;
+  conversationId: string;
+  customerId: string;
   subject: string;
   description: string | null;
   priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
   createdAt: string;
   updatedAt: string;
+  resolvedAt?: string | null;
 };
 
 export type Conversation = {
   id: string;
+  customerId?: string;
+  agentId?: string | null;
   status: 'AI_HANDLING' | 'ESCALATED' | 'WITH_AGENT' | 'RESOLVED' | 'CLOSED';
   updatedAt: string;
   feedback?: { rating: number; comment: string | null } | null;
@@ -134,7 +158,10 @@ export type ConversationMessage = {
   senderId: string | null;
   content: string;
   createdAt: string;
-  sources?: Array<{ title: string }> | null;
+  confidence?: number | null;
+  grounded?: boolean | null;
+  shouldEscalate?: boolean | null;
+  sources?: Array<{ title: string; similarity?: number }> | null;
 };
 
 export type SendMessageResponse = {
@@ -379,5 +406,34 @@ export const api = {
     request<{ assignment: { ticketId: string; agentId: string } }>(token, `/tickets/${ticketId}/assign`, {
       method: 'PATCH',
       body: JSON.stringify({ agentId }),
+    }),
+  sendAgentMessage: (token: string, conversationId: string, content: string) =>
+    request<{ message: ConversationMessage }>(token, `/conversations/${conversationId}/agent-messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+  updateAgentAvailability: (token: string, status: 'AVAILABLE' | 'BUSY' | 'OFFLINE') =>
+    request<{ availability: { agentId: string; status: 'AVAILABLE' | 'BUSY' | 'OFFLINE' } }>(
+      token,
+      '/tickets/availability',
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+    ),
+  markNotificationRead: (token: string, notificationId: string) =>
+    request<{ notification: Notification }>(token, `/notifications/${notificationId}/read`, {
+      method: 'PATCH',
+    }),
+  listAdminUsers: (token: string) => request<{ users: AdminUser[] }>(token, '/admin/users'),
+  updateAdminUser: (token: string, userId: string, payload: { role?: UserRole; isActive?: boolean }) =>
+    request<{ user: AdminUser }>(token, `/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  createKnowledgeDocument: (
+    token: string,
+    payload: { title: string; content: string; sourceType: 'UPLOAD' | 'URL' | 'MANUAL' },
+  ) =>
+    request<{ document: KnowledgeDocument }>(token, '/knowledge', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
